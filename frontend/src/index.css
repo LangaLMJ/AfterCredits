@@ -976,3 +976,19 @@ a {
   color: var(--text-h);
   font-size: 0.9em;
 }
+
+/* Real poster images (TMDB) */
+.poster-image {
+  padding: 0;
+  overflow: hidden;
+  background: var(--surface);
+}
+.poster-image img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.tmdb-attribution {
+  font-size: 0.8rem;
+}

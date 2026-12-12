@@ -20,7 +20,7 @@ export default function TitleCard({ title, badge, children }: TitleCardProps) {
       <div className="title-card-body">
         <h3 className="title-card-name">{title.name}</h3>
         <p className="title-card-meta">
-          {KIND_LABEL[title.kind]} · {title.year} · {title.genres.join(", ")}
+          {[KIND_LABEL[title.kind], title.year, title.genres.slice(0, 2).join(", ")].filter(Boolean).join(" · ")}
         </p>
         {children}
       </div>

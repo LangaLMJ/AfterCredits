@@ -1,3 +1,4 @@
+import { getTitle, isTmdbId } from "./api";
 import { supabase } from "./supabase";
 import {
   MOCK_TITLES,
@@ -95,9 +96,15 @@ export async function getWatchLog(): Promise<WatchEntry[]> {
     .returns<WatchLogRow[]>();
   if (error) throw error;
 
-  // TODO: titles still come from the mock catalogue; swap for a real catalogue (e.g. TMDB) later.
-  return data.flatMap((row): WatchEntry[] => {
-    const title = MOCK_TITLES.find((t) => t.id === row.title_id);
+  // TMDB titles ("movie-123", "tv-456") are looked up through our backend; older ids use the mock catalogue.
+  const titles = await Promise.all(
+    data.map((row) =>
+      isTmdbId(row.title_id) ? getTitle(row.title_id) : MOCK_TITLES.find((t) => t.id === row.title_id),
+    ),
+  );
+
+  return data.flatMap((row, i): WatchEntry[] => {
+    const title = titles[i];
     if (!title) return [];
     return [
       {

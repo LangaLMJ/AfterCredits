@@ -2,10 +2,11 @@ import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import Navbar from "../components/Navbar";
 import FormatStep from "../components/onboarding/FormatStep";
-import PickStep from "../components/onboarding/PickStep";
+import PickStep, { type Pick } from "../components/onboarding/PickStep";
+import TmdbAttribution from "../components/TmdbAttribution";
 import { detectCountry } from "../lib/region";
 import { ALL_FORMATS, completeOnboarding, errorMessage } from "../lib/db";
-import { MOCK_TITLES, type Opinion, type TitleKind } from "../mock/titles";
+import type { Opinion, Title, TitleKind } from "../mock/titles";
 
 /** Tap cycle: not picked → liked → disliked → not picked. */
 const NEXT_OPINION: Record<Opinion | "none", Opinion | undefined> = {
@@ -19,7 +20,7 @@ export default function Onboarding() {
   const [step, setStep] = useState<1 | 2>(1);
   const [formats, setFormats] = useState<Set<TitleKind>>(() => new Set(ALL_FORMATS));
   const [country, setCountry] = useState(detectCountry);
-  const [picks, setPicks] = useState<Map<string, Opinion>>(new Map());
+  const [picks, setPicks] = useState<Map<string, Pick>>(new Map());
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState("");
 
@@ -38,20 +39,20 @@ export default function Onboarding() {
       // Drop picks for a format the user no longer watches.
       setPicks((prev) => {
         const next = new Map(prev);
-        for (const id of prev.keys()) {
-          if (MOCK_TITLES.find((t) => t.id === id)?.kind === format) next.delete(id);
+        for (const [id, pick] of prev) {
+          if (pick.title.kind === format) next.delete(id);
         }
         return next;
       });
     }
   }
 
-  function cyclePick(titleId: string) {
+  function cyclePick(title: Title) {
     setPicks((prev) => {
       const next = new Map(prev);
-      const opinion = NEXT_OPINION[prev.get(titleId) ?? "none"];
-      if (opinion) next.set(titleId, opinion);
-      else next.delete(titleId);
+      const opinion = NEXT_OPINION[prev.get(title.id)?.opinion ?? "none"];
+      if (opinion) next.set(title.id, { title, opinion });
+      else next.delete(title.id);
       return next;
     });
   }
@@ -60,7 +61,8 @@ export default function Onboarding() {
     setSaving(true);
     setSaveError("");
     try {
-      await completeOnboarding(orderedFormats, country, picks);
+      const opinions = new Map([...picks].map(([id, pick]) => [id, pick.opinion] as const));
+      await completeOnboarding(orderedFormats, country, opinions);
       navigate("/dashboard");
     } catch (err) {
       setSaveError(errorMessage(err));
@@ -83,6 +85,7 @@ export default function Onboarding() {
         ) : (
           <PickStep
             formats={orderedFormats}
+            region={country}
             picks={picks}
             onCyclePick={cyclePick}
             onBack={() => setStep(1)}
@@ -92,6 +95,7 @@ export default function Onboarding() {
           />
         )}
       </main>
+      {step === 2 && <TmdbAttribution />}
     </>
   );
 }

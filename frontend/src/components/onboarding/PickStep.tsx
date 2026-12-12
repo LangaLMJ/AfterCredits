@@ -1,58 +1,92 @@
-import { useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import { ArrowLeft, Heart, Search, ThumbsDown } from "lucide-react";
 import Poster from "../Poster";
-import {
-  KIND_LABEL,
-  MOCK_TITLES,
-  ONBOARDING_TITLE_IDS,
-  type Opinion,
-  type Title,
-  type TitleKind,
-} from "../../mock/titles";
+import { getOnboardingTitles, isAbortError, searchTitles } from "../../lib/api";
+import { errorMessage } from "../../lib/db";
+import { KIND_LABEL, type Opinion, type Title, type TitleKind } from "../../mock/titles";
 
 export const MIN_PICKS = 5;
 export const TARGET_PICKS = 10;
 
 const PLURAL_LABEL: Record<TitleKind, string> = { movie: "Movies", series: "Series", anime: "Anime" };
 
-/** Interleaves titles by format so the grid stays balanced (movie, series, anime, movie, ...). */
-function balance(titles: Title[], formats: TitleKind[]): Title[] {
-  const buckets = formats.map((f) => titles.filter((t) => t.kind === f));
-  const longest = Math.max(0, ...buckets.map((b) => b.length));
-  const out: Title[] = [];
-  for (let i = 0; i < longest; i++) {
-    for (const bucket of buckets) if (bucket[i]) out.push(bucket[i]);
-  }
-  return out;
+const SEARCH_DELAY_MS = 300;
+
+export interface Pick {
+  title: Title;
+  opinion: Opinion;
 }
+
+interface ListState {
+  titles: Title[];
+  loading: boolean;
+  error: string;
+}
+
+const EMPTY_LIST: ListState = { titles: [], loading: true, error: "" };
 
 interface PickStepProps {
   formats: TitleKind[];
-  picks: Map<string, Opinion>;
-  onCyclePick: (titleId: string) => void;
+  region: string;
+  picks: Map<string, Pick>;
+  onCyclePick: (title: Title) => void;
   onBack: () => void;
   onFinish: () => void;
   saving: boolean;
   saveError: string;
 }
 
-export default function PickStep({ formats, picks, onCyclePick, onBack, onFinish, saving, saveError }: PickStepProps) {
+export default function PickStep({
+  formats,
+  region,
+  picks,
+  onCyclePick,
+  onBack,
+  onFinish,
+  saving,
+  saveError,
+}: PickStepProps) {
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<"all" | TitleKind>("all");
+  const [grid, setGrid] = useState<ListState>(EMPTY_LIST);
+  const [results, setResults] = useState<ListState>(EMPTY_LIST);
+  const formatsKey = formats.join(",");
+  const trimmedQuery = query.trim();
 
-  const visible = useMemo(() => {
-    const inFormats = (t: Title) => formats.includes(t.kind) && (filter === "all" || t.kind === filter);
-    const q = query.trim().toLowerCase();
-    if (q) {
-      // TODO: search a real title catalogue (e.g. TMDB) instead of the mock list.
-      return MOCK_TITLES.filter((t) => inFormats(t) && t.name.toLowerCase().includes(q));
-    }
-    const curated = MOCK_TITLES.filter((t) => ONBOARDING_TITLE_IDS.includes(t.id) && inFormats(t));
-    return balance(curated, formats);
-  }, [formats, filter, query]);
+  // Popular titles for the chosen formats and region.
+  useEffect(() => {
+    const controller = new AbortController();
+    getOnboardingTitles(formatsKey.split(",") as TitleKind[], region, controller.signal)
+      .then((titles) => setGrid({ titles, loading: false, error: "" }))
+      .catch((err) => {
+        if (!isAbortError(err)) setGrid({ titles: [], loading: false, error: errorMessage(err) });
+      });
+    return () => controller.abort();
+  }, [formatsKey, region]);
+
+  // Search as you type, waiting for a short pause so we don't call the API on every key.
+  useEffect(() => {
+    if (!trimmedQuery) return;
+    const controller = new AbortController();
+    const timer = setTimeout(() => {
+      setResults(EMPTY_LIST);
+      searchTitles(trimmedQuery, formatsKey.split(",") as TitleKind[], controller.signal)
+        .then((titles) => setResults({ titles, loading: false, error: "" }))
+        .catch((err) => {
+          if (!isAbortError(err)) setResults({ titles: [], loading: false, error: errorMessage(err) });
+        });
+    }, SEARCH_DELAY_MS);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [trimmedQuery, formatsKey]);
+
+  const list = trimmedQuery ? results : grid;
+  const visible = list.titles.filter((t) => filter === "all" || t.kind === filter);
 
   const count = picks.size;
-  const pickedKinds = new Set([...picks.keys()].map((id) => MOCK_TITLES.find((t) => t.id === id)?.kind));
+  const pickedKinds = new Set([...picks.values()].map((p) => p.title.kind));
   const missingFormats = count > 0 ? formats.filter((f) => !pickedKinds.has(f)) : [];
 
   return (
@@ -93,20 +127,24 @@ export default function PickStep({ formats, picks, onCyclePick, onBack, onFinish
         </div>
       </div>
 
-      {visible.length === 0 ? (
-        <p className="muted empty">No matches. Try a different search.</p>
+      {list.loading ? (
+        <p className="muted empty">{trimmedQuery ? "Searching…" : "Loading titles…"}</p>
+      ) : list.error ? (
+        <p className="form-error" role="alert">Couldn't load titles: {list.error}</p>
+      ) : visible.length === 0 ? (
+        <p className="muted empty">{trimmedQuery ? "No matches. Try a different search." : "No titles to show."}</p>
       ) : (
         <div className="pick-grid">
           {visible.map((title) => {
-            const opinion = picks.get(title.id);
+            const opinion = picks.get(title.id)?.opinion;
             const stateLabel = opinion === "liked" ? "liked" : opinion === "disliked" ? "didn't like" : "not picked";
             return (
               <button
                 key={title.id}
                 type="button"
                 className={`pick-tile${opinion ? ` pick-${opinion}` : ""}`}
-                onClick={() => onCyclePick(title.id)}
-                aria-label={`${title.name}, ${KIND_LABEL[title.kind]}, ${title.year}: ${stateLabel}`}
+                onClick={() => onCyclePick(title)}
+                aria-label={`${title.name}, ${KIND_LABEL[title.kind]}${title.year ? `, ${title.year}` : ""}: ${stateLabel}`}
               >
                 <div className="pick-poster">
                   <Poster title={title} />
@@ -118,7 +156,7 @@ export default function PickStep({ formats, picks, onCyclePick, onBack, onFinish
                   )}
                 </div>
                 <span className="pick-name">{title.name}</span>
-                <span className="pick-year">{title.year}</span>
+                {title.year && <span className="pick-year">{title.year}</span>}
               </button>
             );
           })}

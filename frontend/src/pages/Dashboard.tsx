@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import { CalendarDays, Check, Clapperboard, Eye, Heart, Plus, Sparkles, Star, ThumbsDown } from "lucide-react";
 import Navbar from "../components/Navbar";
 import TitleCard from "../components/TitleCard";
+import TmdbAttribution from "../components/TmdbAttribution";
 import { ALL_FORMATS, errorMessage, getProfile, getWatchLog, setRating as saveRating } from "../lib/db";
 import {
   MIN_LOGGED_FOR_RECS,
@@ -267,6 +268,7 @@ export default function Dashboard() {
         </>
         )}
       </main>
+      <TmdbAttribution />
     </>
   );
 }
