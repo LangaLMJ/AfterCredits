@@ -1,12 +1,34 @@
 # AfterCredits
 
-*Rate what you’ve watched. Shape what comes next.*
+*Rate what you've watched. Shape what comes next.*
 
-AfterCredits is a movie, series and anime recommendation website in early development.
+A movie, series and anime recommendation website that learns your taste from what you watch.
 
-## Planned features
+## Status
 
-- Log what you’ve watched and rate each title from 1 to 10.
-- Get suggestions based on your watch history and ratings.
-- Ask for more like a favourite, just for tonight or as your taste changes.
-- Discover upcoming releases and see where to watch titles in your country.
+Early development. Sign-in, onboarding and TMDB search are working. The recommendation engine is next.
+
+## Stack
+
+React + TypeScript (Vite) · FastAPI · Supabase · TMDB API
+
+## Run locally
+
+**Backend**
+```bash
+cd backend
+source .venv/bin/activate
+uvicorn app.main:app --reload
+```
+
+**Frontend**
+```bash
+cd frontend
+npm run dev
+```
+
+You'll need `frontend/.env.local` (Supabase URL, anon key, API URL) and `backend/.env` (TMDB token).
+
+## Attribution
+
+This product uses the TMDB API but is not endorsed or certified by TMDB.
