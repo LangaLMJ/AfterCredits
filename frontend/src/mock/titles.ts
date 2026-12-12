@@ -97,16 +97,6 @@ export const MIN_LOGGED_FOR_RECS = 5;
 
 const byId = (id: string) => MOCK_TITLES.find((title) => title.id === id)!;
 
-export const MOCK_WATCH_LOG: WatchEntry[] = [
-  { title: byId("5"), status: "watching", progress: { watched: 6, total: 10 } },
-  { title: byId("3"), status: "watching", progress: { watched: 14, total: 24 } },
-  { title: byId("1"), status: "finished", rating: 9 },
-  { title: byId("2"), status: "finished", rating: 8 },
-  { title: byId("6"), status: "finished", rating: 7 },
-  { title: byId("4"), status: "finished", rating: 6 },
-  { title: byId("7"), status: "dropped", rating: 4 },
-];
-
 export const MOCK_RECOMMENDATIONS: Recommendation[] = [
   { title: byId("10"), reason: "You rated Neon Harbor 9/10 and tend to finish twisty mysteries." },
   { title: byId("8"), reason: "Because you're hooked on Skyward Blade and like character-driven drama." },

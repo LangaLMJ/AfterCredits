@@ -32,9 +32,11 @@ interface PickStepProps {
   onCyclePick: (titleId: string) => void;
   onBack: () => void;
   onFinish: () => void;
+  saving: boolean;
+  saveError: string;
 }
 
-export default function PickStep({ formats, picks, onCyclePick, onBack, onFinish }: PickStepProps) {
+export default function PickStep({ formats, picks, onCyclePick, onBack, onFinish, saving, saveError }: PickStepProps) {
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<"all" | TitleKind>("all");
 
@@ -42,7 +44,7 @@ export default function PickStep({ formats, picks, onCyclePick, onBack, onFinish
     const inFormats = (t: Title) => formats.includes(t.kind) && (filter === "all" || t.kind === filter);
     const q = query.trim().toLowerCase();
     if (q) {
-      // TODO (Supabase): replace with a real title search across the catalogue.
+      // TODO: search a real title catalogue (e.g. TMDB) instead of the mock list.
       return MOCK_TITLES.filter((t) => inFormats(t) && t.name.toLowerCase().includes(q));
     }
     const curated = MOCK_TITLES.filter((t) => ONBOARDING_TITLE_IDS.includes(t.id) && inFormats(t));
@@ -141,9 +143,15 @@ export default function PickStep({ formats, picks, onCyclePick, onBack, onFinish
                     ? `No ${missingFormats.map((f) => PLURAL_LABEL[f].toLowerCase()).join(" or ")} yet. Adding one helps us tune those picks.`
                     : "Nice. Add a few more or continue."}
             </span>
+            {saveError && <span className="form-error" role="alert">Couldn't save: {saveError}</span>}
           </div>
-          <button type="button" className="btn btn-primary btn-lg" disabled={count < MIN_PICKS} onClick={onFinish}>
-            Continue
+          <button
+            type="button"
+            className="btn btn-primary btn-lg"
+            disabled={count < MIN_PICKS || saving}
+            onClick={onFinish}
+          >
+            {saving ? "Saving…" : "Continue"}
           </button>
         </div>
       </div>

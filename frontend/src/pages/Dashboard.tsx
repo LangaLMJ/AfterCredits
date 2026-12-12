@@ -1,9 +1,9 @@
-import { useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { CalendarDays, Check, Clapperboard, Eye, Heart, Plus, Sparkles, Star, ThumbsDown } from "lucide-react";
 import Navbar from "../components/Navbar";
 import TitleCard from "../components/TitleCard";
-import { getProfile, getWatchLog } from "../mock/profile";
+import { ALL_FORMATS, errorMessage, getProfile, getWatchLog, setRating as saveRating } from "../lib/db";
 import {
   MIN_LOGGED_FOR_RECS,
   MOCK_RECOMMENDATIONS,
@@ -28,11 +28,33 @@ const RATINGS = Array.from({ length: 10 }, (_, i) => i + 1);
 const dateFormat = new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short", year: "numeric" });
 
 export default function Dashboard() {
+  const [username, setUsername] = useState("");
   // Only show titles in the formats the user chose during onboarding.
-  const [formats] = useState(() => getProfile().formats);
-  const [log, setLog] = useState<WatchEntry[]>(() =>
-    getWatchLog().filter((e) => formats.includes(e.title.kind)),
-  );
+  const [formats, setFormats] = useState<TitleKind[]>(ALL_FORMATS);
+  const [log, setLog] = useState<WatchEntry[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState("");
+  const [saveError, setSaveError] = useState("");
+
+  useEffect(() => {
+    let cancelled = false;
+    Promise.all([getProfile(), getWatchLog()])
+      .then(([profile, entries]) => {
+        if (cancelled) return;
+        setUsername(profile.username);
+        setFormats(profile.formats);
+        setLog(entries.filter((e) => profile.formats.includes(e.title.kind)));
+      })
+      .catch((err) => {
+        if (!cancelled) setLoadError(errorMessage(err));
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
   const [filter, setFilter] = useState<KindFilter>("all");
   const [added, setAdded] = useState<Set<string>>(new Set());
 
@@ -56,10 +78,21 @@ export default function Dashboard() {
   ];
   const filteredLog = log.filter((e) => filter === "all" || e.title.kind === filter);
 
-  function setRating(id: string, rating: number | undefined) {
-    setLog((entries) => entries.map((e) => (e.title.id === id ? { ...e, rating } : e)));
+  async function setRating(id: string, rating: number | undefined) {
+    const previous = log.find((e) => e.title.id === id)?.rating;
+    const apply = (value: number | undefined) =>
+      setLog((entries) => entries.map((e) => (e.title.id === id ? { ...e, rating: value } : e)));
+    apply(rating); // update straight away, undo if saving fails
+    setSaveError("");
+    try {
+      await saveRating(id, rating);
+    } catch (err) {
+      apply(previous);
+      setSaveError(`Couldn't save your rating: ${errorMessage(err)}`);
+    }
   }
 
+  // TODO: save "Add to list" to the database (needs a watchlist status or table).
   function toggleAdded(id: string) {
     setAdded((prev) => {
       const next = new Set(prev);
@@ -75,10 +108,19 @@ export default function Dashboard() {
       <main className="dashboard container">
         <header className="dash-header">
           <div>
-            <h1 className="dash-title">Welcome back</h1>
+            <h1 className="dash-title">Welcome back{username && `, ${username}`}</h1>
             <p className="muted">Here's what you're watching and what we think you'll like next.</p>
           </div>
         </header>
+
+        {saveError && <p className="form-error dash-alert" role="alert">{saveError}</p>}
+
+        {loading ? (
+          <p className="muted page-status">Loading your dashboard…</p>
+        ) : loadError ? (
+          <p className="form-error dash-alert" role="alert">Couldn't load your dashboard: {loadError}</p>
+        ) : (
+        <>
 
         <section className="stats" aria-label="Your stats">
           <Stat icon={<Clapperboard size={20} />} label="Titles logged" value={stats.logged} />
@@ -222,6 +264,8 @@ export default function Dashboard() {
           </ul>
           )}
         </section>
+        </>
+        )}
       </main>
     </>
   );

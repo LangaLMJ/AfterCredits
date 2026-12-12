@@ -4,7 +4,7 @@ import Navbar from "../components/Navbar";
 import FormatStep from "../components/onboarding/FormatStep";
 import PickStep from "../components/onboarding/PickStep";
 import { detectCountry } from "../lib/region";
-import { ALL_FORMATS, completeOnboarding, getProfile } from "../mock/profile";
+import { ALL_FORMATS, completeOnboarding, errorMessage } from "../lib/db";
 import { MOCK_TITLES, type Opinion, type TitleKind } from "../mock/titles";
 
 /** Tap cycle: not picked → liked → disliked → not picked. */
@@ -17,9 +17,11 @@ const NEXT_OPINION: Record<Opinion | "none", Opinion | undefined> = {
 export default function Onboarding() {
   const navigate = useNavigate();
   const [step, setStep] = useState<1 | 2>(1);
-  const [formats, setFormats] = useState<Set<TitleKind>>(() => new Set(getProfile().formats));
-  const [country, setCountry] = useState(() => getProfile().country || detectCountry());
+  const [formats, setFormats] = useState<Set<TitleKind>>(() => new Set(ALL_FORMATS));
+  const [country, setCountry] = useState(detectCountry);
   const [picks, setPicks] = useState<Map<string, Opinion>>(new Map());
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState("");
 
   // Keep formats in a stable order (movie, series, anime) regardless of click order.
   const orderedFormats = ALL_FORMATS.filter((f) => formats.has(f));
@@ -54,9 +56,16 @@ export default function Onboarding() {
     });
   }
 
-  function finish() {
-    completeOnboarding(orderedFormats, country, picks);
-    navigate("/dashboard");
+  async function finish() {
+    setSaving(true);
+    setSaveError("");
+    try {
+      await completeOnboarding(orderedFormats, country, picks);
+      navigate("/dashboard");
+    } catch (err) {
+      setSaveError(errorMessage(err));
+      setSaving(false);
+    }
   }
 
   return (
@@ -78,6 +87,8 @@ export default function Onboarding() {
             onCyclePick={cyclePick}
             onBack={() => setStep(1)}
             onFinish={finish}
+            saving={saving}
+            saveError={saveError}
           />
         )}
       </main>
