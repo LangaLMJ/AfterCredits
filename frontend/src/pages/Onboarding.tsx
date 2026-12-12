@@ -4,6 +4,7 @@ import Navbar from "../components/Navbar";
 import FormatStep from "../components/onboarding/FormatStep";
 import PickStep, { type Pick } from "../components/onboarding/PickStep";
 import TmdbAttribution from "../components/TmdbAttribution";
+import { useProfile } from "../lib/profile-context";
 import { detectCountry } from "../lib/region";
 import { ALL_FORMATS, completeOnboarding, errorMessage } from "../lib/db";
 import type { Opinion, Title, TitleKind } from "../mock/titles";
@@ -17,6 +18,7 @@ const NEXT_OPINION: Record<Opinion | "none", Opinion | undefined> = {
 
 export default function Onboarding() {
   const navigate = useNavigate();
+  const { reload: reloadProfile } = useProfile();
   const [step, setStep] = useState<1 | 2>(1);
   const [formats, setFormats] = useState<Set<TitleKind>>(() => new Set(ALL_FORMATS));
   const [country, setCountry] = useState(detectCountry);
@@ -63,6 +65,7 @@ export default function Onboarding() {
     try {
       const opinions = new Map([...picks].map(([id, pick]) => [id, pick.opinion] as const));
       await completeOnboarding(orderedFormats, country, opinions);
+      reloadProfile(); // navbar search etc. pick up the new formats
       navigate("/dashboard");
     } catch (err) {
       setSaveError(errorMessage(err));

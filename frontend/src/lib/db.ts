@@ -10,11 +10,20 @@ import {
 } from "../mock/titles";
 
 export interface Profile {
+  /** Shown as the display name. */
   username: string;
   formats: TitleKind[];
   country: string;
   onboarded: boolean;
+  avatarUrl: string | null;
+  avatarColor: string;
+  /** Genres the user never wants to see. */
+  neverShow: string[];
 }
+
+export type ProfileUpdate = Partial<
+  Pick<Profile, "username" | "formats" | "country" | "avatarUrl" | "avatarColor" | "neverShow">
+>;
 
 export const ALL_FORMATS: TitleKind[] = ["movie", "series", "anime"];
 
@@ -23,6 +32,9 @@ interface ProfileRow {
   formats: string[];
   country: string | null;
   onboarded: boolean;
+  avatar_url: string | null;
+  avatar_color: string;
+  never_show: string[];
 }
 
 interface WatchLogRow {
@@ -35,7 +47,7 @@ interface WatchLogRow {
   progress_total: number | null;
 }
 
-async function currentUserId(): Promise<string> {
+export async function currentUserId(): Promise<string> {
   const { data } = await supabase.auth.getSession();
   const id = data.session?.user.id;
   if (!id) throw new Error("You're not signed in.");
@@ -46,7 +58,7 @@ export async function getProfile(): Promise<Profile> {
   const userId = await currentUserId();
   const { data, error } = await supabase
     .from("profiles")
-    .select("username, formats, country, onboarded")
+    .select("username, formats, country, onboarded, avatar_url, avatar_color, never_show")
     .eq("id", userId)
     .single<ProfileRow>();
   if (error) throw error;
@@ -56,7 +68,34 @@ export async function getProfile(): Promise<Profile> {
     formats: ALL_FORMATS.filter((f) => data.formats.includes(f)),
     country: data.country ?? "",
     onboarded: data.onboarded,
+    avatarUrl: data.avatar_url,
+    avatarColor: data.avatar_color,
+    neverShow: data.never_show ?? [],
   };
+}
+
+export async function updateProfile(update: ProfileUpdate): Promise<void> {
+  const userId = await currentUserId();
+  const row: Record<string, unknown> = {};
+  if (update.username !== undefined) row.username = update.username;
+  if (update.formats !== undefined) row.formats = update.formats;
+  if (update.country !== undefined) row.country = update.country || null;
+  if (update.avatarUrl !== undefined) row.avatar_url = update.avatarUrl;
+  if (update.avatarColor !== undefined) row.avatar_color = update.avatarColor;
+  if (update.neverShow !== undefined) row.never_show = update.neverShow;
+  const { error } = await supabase.from("profiles").update(row).eq("id", userId);
+  if (error) throw error;
+}
+
+/** Adds a title to the user's log. Returns "exists" if it's already there (nothing is overwritten). */
+export async function addToLog(titleId: string, status: WatchStatus = "watching"): Promise<"added" | "exists"> {
+  const userId = await currentUserId();
+  const { error } = await supabase
+    .from("watch_log")
+    .insert({ user_id: userId, title_id: titleId, status, source: "manual" });
+  if (error?.code === "23505") return "exists"; // unique (user_id, title_id)
+  if (error) throw error;
+  return "added";
 }
 
 /** Saves onboarding choices and picks (as log entries with source "onboarding"). */
