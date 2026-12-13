@@ -15,6 +15,9 @@ from typing import Any, Literal
 from urllib.parse import urlencode
 
 import requests
+from requests.adapters import HTTPAdapter
+
+from . import timing
 
 TMDB_API = "https://api.themoviedb.org/3"
 POSTER_BASE = "https://image.tmdb.org/t/p/w342"
@@ -68,7 +71,12 @@ class TTLCache:
 
 
 _cache = TTLCache(CACHE_TTL_SECONDS)
+# One pooled session for every TMDB call. At most MAX_CONCURRENT requests are in flight
+# at once across all threads, which keeps us well inside TMDB's rate limits.
+MAX_CONCURRENT = 12
 _session = requests.Session()
+_session.mount("https://", HTTPAdapter(pool_connections=2, pool_maxsize=MAX_CONCURRENT))
+_in_flight = threading.BoundedSemaphore(MAX_CONCURRENT)
 
 
 def _get(path: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -83,15 +91,19 @@ def _get(path: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
     if cached is not None:
         return cached
 
+    start = time.perf_counter()
     try:
-        resp = _session.get(
-            f"{TMDB_API}{path}",
-            params=clean,
-            headers={"Authorization": f"Bearer {token}", "Accept": "application/json"},
-            timeout=REQUEST_TIMEOUT_SECONDS,
-        )
+        with _in_flight:
+            resp = _session.get(
+                f"{TMDB_API}{path}",
+                params=clean,
+                headers={"Authorization": f"Bearer {token}", "Accept": "application/json"},
+                timeout=REQUEST_TIMEOUT_SECONDS,
+            )
     except requests.RequestException as exc:
+        timing.record("tmdb", f"{path} (failed)", time.perf_counter() - start)
         raise TmdbError(f"Couldn't reach TMDB: {exc}") from exc
+    timing.record("tmdb", path, time.perf_counter() - start)
 
     if resp.status_code == 404:
         raise TitleNotFound("Title not found.")
@@ -141,6 +153,8 @@ def normalise(raw: dict[str, Any], media: MediaType) -> dict[str, Any]:
         "genres": genres,
         "original_language": language,
         "origin_country": countries,
+        # Not part of the API's Title shape; used to filter out obscure candidates.
+        "vote_count": raw.get("vote_count") or 0,
     }
 
 
@@ -161,8 +175,47 @@ def search(query: str, formats: set[TitleType]) -> list[dict[str, Any]]:
     return results
 
 
+# TMDB's tv status → ours.
+SERIES_STATUS = {
+    "Returning Series": "returning",
+    "Ended": "ended",
+    "Canceled": "canceled",
+    "In Production": "in_production",
+    "Planned": "in_production",
+    "Pilot": "in_production",
+}
+
+
+def _series_fields(raw: dict[str, Any]) -> dict[str, Any]:
+    """Airing status, seasons and episode info from TMDB tv details."""
+    next_ep = raw.get("next_episode_to_air") or {}
+    last_ep = raw.get("last_episode_to_air") or {}
+    seasons = [
+        {"season_number": s["season_number"], "episode_count": s["episode_count"]}
+        for s in raw.get("seasons") or []
+        if s.get("season_number", 0) > 0 and (s.get("episode_count") or 0) > 0  # skip specials / empty seasons
+    ]
+    return {
+        "is_airing": bool(raw.get("in_production")) or raw.get("status") in ("Returning Series", "In Production"),
+        "series_status": SERIES_STATUS.get(raw.get("status") or ""),
+        "number_of_seasons": raw.get("number_of_seasons"),
+        "number_of_episodes": raw.get("number_of_episodes"),
+        "next_episode_air_date": next_ep.get("air_date") or None,
+        "next_episode_season": next_ep.get("season_number"),
+        "next_episode_number": next_ep.get("episode_number"),
+        "last_aired_season": last_ep.get("season_number"),
+        "last_aired_episode": last_ep.get("episode_number"),
+        "last_aired_date": last_ep.get("air_date") or None,
+        "seasons": seasons,
+    }
+
+
 def details(media: MediaType, tmdb_id: int) -> dict[str, Any]:
-    return normalise(_get(f"/{media}/{tmdb_id}", {"language": "en-US"}), media)
+    raw = _get(f"/{media}/{tmdb_id}", {"language": "en-US"})
+    title = normalise(raw, media)
+    if media == "tv":
+        title.update(_series_fields(raw))
+    return title
 
 
 def _discover(media: MediaType, region: str | None, **params: Any) -> list[dict[str, Any]]:
@@ -223,3 +276,114 @@ def onboarding(formats: list[TitleType], region: str | None, limit: int = 30) ->
     # Round-robin so the grid alternates formats (movie, series, anime, movie, ...).
     balanced = [t for row in zip_longest(*buckets) for t in row if t is not None]
     return balanced[:limit]
+
+
+# ---------------------------------------------------------------------------
+# Recommendation engine helpers
+# ---------------------------------------------------------------------------
+def title_features(media: MediaType, tmdb_id: int) -> dict[str, Any]:
+    """Everything the engine scores on, shaped as a row of the `titles` table."""
+    extra = "keywords,credits" if media == "movie" else "keywords,aggregate_credits"
+    raw = _get(f"/{media}/{tmdb_id}", {"language": "en-US", "append_to_response": extra})
+    base = normalise(raw, media)
+
+    keywords_block = raw.get("keywords") or {}
+    keywords = [k["name"] for k in keywords_block.get("keywords" if media == "movie" else "results") or []]
+    credits = raw.get("credits" if media == "movie" else "aggregate_credits") or {}
+    cast = sorted(credits.get("cast") or [], key=lambda c: c.get("order", 999))
+    directors = [c["name"] for c in credits.get("crew") or [] if c.get("job") == "Director"] if media == "movie" else []
+    creators = [c["name"] for c in raw.get("created_by") or []] if media == "tv" else []
+
+    return {
+        "title_id": f"{media}-{tmdb_id}",
+        "name": base["name"],
+        "media_type": media,
+        "kind": base["type"],
+        "year": base["year"],
+        "poster_url": base["poster_url"],
+        "genres": base["genres"],
+        "original_language": base["original_language"],
+        "origin_country": base["origin_country"],
+        "keywords": keywords[:20],
+        "cast_names": [c["name"] for c in cast[:5]],
+        "directors": directors[:2],
+        "creators": creators[:2],
+        "companies": [c["name"] for c in raw.get("production_companies") or []][:3],
+        "number_of_episodes": raw.get("number_of_episodes") if media == "tv" else None,
+    }
+
+
+def related(media: MediaType, tmdb_id: int) -> list[dict[str, Any]]:
+    """TMDB's recommendations and similar titles for one title."""
+    out: list[dict[str, Any]] = []
+    for kind in ("recommendations", "similar"):
+        try:
+            data = _get(f"/{media}/{tmdb_id}/{kind}", {"language": "en-US", "page": 1})
+        except TitleNotFound:
+            continue
+        out.extend(normalise(r, media) for r in data.get("results", []))
+    return out
+
+
+def popular(title_type: TitleType, extended: bool = False) -> list[dict[str, Any]]:
+    """Popular and all-time favourite titles in one format (no region filter:
+    availability is never a taste signal). Series exclude anime; anime covers both
+    Japanese animated shows and films. `extended` adds another page, for formats the
+    user hasn't liked anything in yet."""
+    queries = _ONBOARDING_QUERIES[title_type] if extended else _ONBOARDING_QUERIES[title_type][:2]
+    out: list[dict[str, Any]] = []
+    for media, params in queries:
+        out.extend(t for t in _discover(media, None, **params) if t["type"] == title_type)
+    return out
+
+
+# ---------------------------------------------------------------------------
+# Trailers
+# ---------------------------------------------------------------------------
+TRAILER_CACHE_SECONDS = 24 * 60 * 60
+# TMDB only returns videos in the languages asked for; "null" = no language set.
+VIDEO_LANGUAGES = "en,ja,ko,fr,es,de,it,zh,hi,pt,null"
+_trailer_cache = TTLCache(TRAILER_CACHE_SECONDS)
+
+
+def _best_video(videos: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """YouTube trailers first (teasers as a fallback), English before other languages
+    (anime trailers are often only in Japanese), official before fan/partner uploads,
+    newest first. English outranks official: some shows' only "official" trailer is a
+    foreign-market promo."""
+    usable = [v for v in videos if v.get("site") == "YouTube" and v.get("type") in ("Trailer", "Teaser") and v.get("key")]
+    if not usable:
+        return None
+    usable.sort(key=lambda v: v.get("published_at") or "", reverse=True)  # newest first...
+    usable.sort(  # ...then the stable sort applies the stronger preferences on top
+        key=lambda v: (v.get("type") != "Trailer", v.get("iso_639_1") != "en", not v.get("official"))
+    )
+    best = usable[0]
+    return {"youtube_key": best["key"], "name": best.get("name") or "Trailer", "language": best.get("iso_639_1")}
+
+
+def trailer(media: MediaType, tmdb_id: int, season: int | None = None) -> dict[str, Any] | None:
+    """The best trailer for a title (or for one season of a series), cached for 24 hours."""
+    cache_key = f"{media}/{tmdb_id}/{season}"
+    cached = _trailer_cache.get(cache_key)
+    if cached is not None:
+        return cached or None  # {} = "no trailer", cached too
+
+    params = {"language": "en-US", "include_video_language": VIDEO_LANGUAGES}
+    season_best = None
+    if media == "tv" and season:
+        try:
+            season_best = _best_video(_get(f"/tv/{tmdb_id}/season/{season}/videos", params).get("results", []))
+        except TitleNotFound:
+            season_best = None
+    if season_best and season_best["language"] == "en":
+        best = season_best
+    else:
+        # Season videos are often local-market promos; prefer the show's own trailer.
+        try:
+            show_best = _best_video(_get(f"/{media}/{tmdb_id}/videos", params).get("results", []))
+        except TitleNotFound:
+            show_best = None
+        best = show_best or season_best
+    _trailer_cache.set(cache_key, best or {})
+    return best

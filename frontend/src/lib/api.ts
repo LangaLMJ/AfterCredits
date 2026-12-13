@@ -54,10 +54,20 @@ function toTitle(t: ApiTitle): Title {
   };
 }
 
-async function request<T>(path: string, signal?: AbortSignal): Promise<T> {
+async function request<T>(
+  path: string,
+  signal?: AbortSignal,
+  headers?: HeadersInit,
+  init?: { method: "POST"; body: unknown },
+): Promise<T> {
   let res: Response;
   try {
-    res = await fetch(`${API_URL}${path}`, { signal });
+    res = await fetch(`${API_URL}${path}`, {
+      signal,
+      method: init?.method ?? "GET",
+      headers: init ? { "Content-Type": "application/json", ...headers } : headers,
+      body: init ? JSON.stringify(init.body) : undefined,
+    });
   } catch (err) {
     if (err instanceof DOMException && err.name === "AbortError") throw err;
     throw new Error("Couldn't reach the AfterCredits API. Is the backend running?");
@@ -85,11 +95,78 @@ export async function getOnboardingTitles(
   return (await request<ApiTitle[]>(`/titles/onboarding?${params}`, signal)).map(toTitle);
 }
 
+/** Asks the backend to refresh TMDB episode data in the `titles` cache (as this user).
+ * No ids = the user's series they're watching. Only data older than 12 hours is
+ * refreshed unless `force`. */
+export async function refreshSeries(
+  accessToken: string,
+  options: { titleIds?: string[]; force?: boolean } = {},
+): Promise<{ checked: number; refreshed: string[] }> {
+  return request(`/titles/refresh-followed`, undefined, { Authorization: `Bearer ${accessToken}` }, {
+    method: "POST",
+    body: { title_ids: options.titleIds ?? null, force: options.force ?? false },
+  });
+}
+
 /** Looks up one title by our id ("movie-27205"). */
 export async function getTitle(id: string): Promise<Title> {
   const match = TMDB_ID.exec(id);
   if (!match) throw new Error(`Not a TMDB title id: ${id}`);
   return toTitle(await request<ApiTitle>(`/titles/${match[1]}/${match[2]}`));
+}
+
+export interface Recommendation {
+  title: Title;
+  score: number;
+  /** Up to two short reasons, e.g. "Because you loved Shaun of the Dead". */
+  reasons: string[];
+  /** A "Something different" pick outside the user's usual taste. */
+  isExploration: boolean;
+}
+
+interface ApiRecommendations {
+  engine_version: string;
+  items: { title: ApiTitle; score: number; reasons: string[]; is_exploration: boolean }[];
+}
+
+/** Personal recommendations. The backend reads the user's log with their own token (RLS applies). */
+export async function getRecommendations(
+  accessToken: string,
+  limit = 12,
+  format: TitleKind | null = null,
+  signal?: AbortSignal,
+): Promise<{ engineVersion: string; items: Recommendation[] }> {
+  const params = new URLSearchParams({ limit: String(limit) });
+  if (format) params.set("format", format);
+  const data = await request<ApiRecommendations>(`/recommendations?${params}`, signal, {
+    Authorization: `Bearer ${accessToken}`,
+  });
+  return {
+    engineVersion: data.engine_version,
+    items: data.items.map((r) => ({
+      title: toTitle(r.title),
+      score: r.score,
+      reasons: r.reasons,
+      isExploration: r.is_exploration,
+    })),
+  };
+}
+
+export interface Trailer {
+  youtubeKey: string;
+  name: string;
+  language: string | null;
+}
+
+/** The best YouTube trailer for a title (or one season of a series), or null. */
+export async function getTrailer(id: string, season?: number | null): Promise<Trailer | null> {
+  const match = TMDB_ID.exec(id);
+  if (!match) return null; // mock titles have no trailers
+  const query = season && match[1] === "tv" ? `?season=${season}` : "";
+  const raw = await request<{ youtube_key: string; name: string; language: string | null } | null>(
+    `/titles/${match[1]}/${match[2]}/trailer${query}`,
+  );
+  return raw ? { youtubeKey: raw.youtube_key, name: raw.name, language: raw.language } : null;
 }
 
 export function isAbortError(err: unknown): boolean {

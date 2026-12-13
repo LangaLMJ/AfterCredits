@@ -55,10 +55,10 @@ export default function SearchResults() {
             <p className="muted search-count">{current.titles.length} results</p>
             <div className="card-grid">
               {current.titles.map((title) => (
-                <TitleCard key={title.id} title={title}>
+                <TitleCard key={title.id} title={title} loggable={false}>
                   <div className="button-row">
-                    <LogTitleButton titleId={title.id} />
-                    <WatchlistButton />
+                    <LogTitleButton title={title} />
+                    <WatchlistButton titleId={title.id} />
                   </div>
                 </TitleCard>
               ))}

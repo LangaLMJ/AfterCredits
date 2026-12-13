@@ -3,7 +3,7 @@ import { ArrowLeft, Heart, Search, ThumbsDown } from "lucide-react";
 import Poster from "../Poster";
 import { getOnboardingTitles, isAbortError, searchTitles } from "../../lib/api";
 import { errorMessage } from "../../lib/db";
-import { KIND_LABEL, type Opinion, type Title, type TitleKind } from "../../mock/titles";
+import { KIND_LABEL, type OnboardingOpinion, type Title, type TitleKind } from "../../mock/titles";
 
 export const MIN_PICKS = 5;
 export const TARGET_PICKS = 10;
@@ -14,7 +14,7 @@ const SEARCH_DELAY_MS = 300;
 
 export interface Pick {
   title: Title;
-  opinion: Opinion;
+  opinion: OnboardingOpinion;
 }
 
 interface ListState {

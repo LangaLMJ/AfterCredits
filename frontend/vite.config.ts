@@ -8,4 +8,6 @@ export default defineConfig({
     apply: 'serve',
   },
   plugins: [react()],
+  // Always 5173: fail loudly if it's taken instead of silently moving to another port.
+  server: { port: 5173, strictPort: true },
 })

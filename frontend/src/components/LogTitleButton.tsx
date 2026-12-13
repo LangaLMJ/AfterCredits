@@ -1,58 +1,49 @@
-import { useState, type MouseEvent } from "react";
-import { AlertCircle, Check, Loader2, Plus } from "lucide-react";
-import { addToLog } from "../lib/db";
+import type { MouseEvent } from "react";
+import { Pencil, Plus } from "lucide-react";
+import { useLogPanel } from "../lib/log-panel-context";
+import { useTitleState } from "../lib/user-title-state";
+import type { Title } from "../mock/titles";
 
-type State = "idle" | "saving" | "added" | "exists" | "error";
+interface LogTitleButtonProps {
+  title: Title;
+  /** Icon-only version (search dropdown). */
+  compact?: boolean;
+  /** Runs before the panel opens (e.g. to close a trailer). */
+  onBeforeOpen?: () => void;
+}
 
-const LABEL: Record<State, string> = {
-  idle: "Log as watching",
-  saving: "Saving…",
-  added: "Added to your log",
-  exists: "Already in your log",
-  error: "Couldn't save. Try again",
-};
+/** "+ Log" for a new title, "Update" for one already logged. Both open the log panel,
+ * which pre-fills from the latest entry. */
+export default function LogTitleButton({ title, compact = false, onBeforeOpen }: LogTitleButtonProps) {
+  const { openLogPanel } = useLogPanel();
+  const { entry } = useTitleState(title.id);
+  const logged = entry !== null;
 
-/** "+" button: logs a title as watching. `compact` is the icon-only version used in the search dropdown. */
-export default function LogTitleButton({ titleId, compact = false }: { titleId: string; compact?: boolean }) {
-  const [state, setState] = useState<State>("idle");
-
-  async function handleClick(e: MouseEvent) {
+  function handleClick(e: MouseEvent) {
     e.stopPropagation();
-    if (state === "saving" || state === "added" || state === "exists") return;
-    setState("saving");
-    try {
-      setState(await addToLog(titleId, "watching"));
-    } catch {
-      setState("error");
-    }
+    onBeforeOpen?.();
+    openLogPanel(title);
   }
 
-  const icon =
-    state === "saving" ? <Loader2 size={16} className="spin" /> :
-    state === "added" || state === "exists" ? <Check size={16} /> :
-    state === "error" ? <AlertCircle size={16} /> :
-    <Plus size={16} />;
-
   if (compact) {
+    const label = logged ? `Update ${title.name}` : `Log ${title.name}`;
     return (
-      <button
-        type="button"
-        className={`icon-button${state === "error" ? " icon-button-error" : ""}${state === "added" || state === "exists" ? " icon-button-done" : ""}`}
-        onClick={handleClick}
-        aria-label={LABEL[state]}
-        title={LABEL[state]}
-      >
-        {icon}
+      <button type="button" className="icon-button" onClick={handleClick} aria-label={label} title={logged ? "Update" : "Log"}>
+        {logged ? <Pencil size={15} /> : <Plus size={16} />}
       </button>
     );
   }
   return (
-    <button
-      type="button"
-      className={`btn btn-sm ${state === "idle" || state === "error" ? "btn-primary" : "btn-ghost"}`}
-      onClick={handleClick}
-    >
-      {icon} {LABEL[state]}
+    <button type="button" className={`btn btn-sm ${logged ? "btn-ghost" : "btn-primary"}`} onClick={handleClick}>
+      {logged ? (
+        <>
+          <Pencil size={15} /> Update
+        </>
+      ) : (
+        <>
+          <Plus size={16} /> Log
+        </>
+      )}
     </button>
   );
 }

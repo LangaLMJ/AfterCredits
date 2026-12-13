@@ -7,10 +7,10 @@ import TmdbAttribution from "../components/TmdbAttribution";
 import { useProfile } from "../lib/profile-context";
 import { detectCountry } from "../lib/region";
 import { ALL_FORMATS, completeOnboarding, errorMessage } from "../lib/db";
-import type { Opinion, Title, TitleKind } from "../mock/titles";
+import type { OnboardingOpinion, Title, TitleKind } from "../mock/titles";
 
 /** Tap cycle: not picked → liked → disliked → not picked. */
-const NEXT_OPINION: Record<Opinion | "none", Opinion | undefined> = {
+const NEXT_OPINION: Record<OnboardingOpinion | "none", OnboardingOpinion | undefined> = {
   none: "liked",
   liked: "disliked",
   disliked: undefined,

@@ -1,13 +1,6 @@
-import { getTitle, isTmdbId } from "./api";
+import { emitLogChange } from "./log-events";
 import { supabase } from "./supabase";
-import {
-  MOCK_TITLES,
-  type LogSource,
-  type Opinion,
-  type TitleKind,
-  type WatchEntry,
-  type WatchStatus,
-} from "../mock/titles";
+import type { OnboardingOpinion, TitleKind } from "../mock/titles";
 
 export interface Profile {
   /** Shown as the display name. */
@@ -35,16 +28,6 @@ interface ProfileRow {
   avatar_url: string | null;
   avatar_color: string;
   never_show: string[];
-}
-
-interface WatchLogRow {
-  title_id: string;
-  status: WatchStatus;
-  rating: number | null;
-  opinion: Opinion | null;
-  source: LogSource;
-  progress_watched: number | null;
-  progress_total: number | null;
 }
 
 export async function currentUserId(): Promise<string> {
@@ -87,22 +70,11 @@ export async function updateProfile(update: ProfileUpdate): Promise<void> {
   if (error) throw error;
 }
 
-/** Adds a title to the user's log. Returns "exists" if it's already there (nothing is overwritten). */
-export async function addToLog(titleId: string, status: WatchStatus = "watching"): Promise<"added" | "exists"> {
-  const userId = await currentUserId();
-  const { error } = await supabase
-    .from("watch_log")
-    .insert({ user_id: userId, title_id: titleId, status, source: "manual" });
-  if (error?.code === "23505") return "exists"; // unique (user_id, title_id)
-  if (error) throw error;
-  return "added";
-}
-
 /** Saves onboarding choices and picks (as log entries with source "onboarding"). */
 export async function completeOnboarding(
   formats: TitleKind[],
   country: string,
-  picks: Map<string, Opinion>,
+  picks: Map<string, OnboardingOpinion>,
 ): Promise<void> {
   const userId = await currentUserId();
 
@@ -110,64 +82,19 @@ export async function completeOnboarding(
     const rows = [...picks].map(([titleId, opinion]) => ({
       user_id: userId,
       title_id: titleId,
-      status: "finished" as const,
+      status: null, // onboarding says what they thought, not whether they finished it
       opinion,
       source: "onboarding" as const,
     }));
-    const { error } = await supabase.from("watch_log").upsert(rows, { onConflict: "user_id,title_id" });
+    const { error } = await supabase.from("watch_log").insert(rows);
     if (error) throw error;
+    emitLogChange({ type: "changed" });
   }
 
   const { error } = await supabase
     .from("profiles")
     .update({ formats, country, onboarded: true })
     .eq("id", userId);
-  if (error) throw error;
-}
-
-export async function getWatchLog(): Promise<WatchEntry[]> {
-  const userId = await currentUserId();
-  const { data, error } = await supabase
-    .from("watch_log")
-    .select("title_id, status, rating, opinion, source, progress_watched, progress_total")
-    .eq("user_id", userId)
-    .order("created_at", { ascending: false })
-    .returns<WatchLogRow[]>();
-  if (error) throw error;
-
-  // TMDB titles ("movie-123", "tv-456") are looked up through our backend; older ids use the mock catalogue.
-  const titles = await Promise.all(
-    data.map((row) =>
-      isTmdbId(row.title_id) ? getTitle(row.title_id) : MOCK_TITLES.find((t) => t.id === row.title_id),
-    ),
-  );
-
-  return data.flatMap((row, i): WatchEntry[] => {
-    const title = titles[i];
-    if (!title) return [];
-    return [
-      {
-        title,
-        status: row.status,
-        rating: row.rating ?? undefined,
-        opinion: row.opinion ?? undefined,
-        source: row.source,
-        progress:
-          row.progress_watched != null && row.progress_total != null
-            ? { watched: row.progress_watched, total: row.progress_total }
-            : undefined,
-      },
-    ];
-  });
-}
-
-export async function setRating(titleId: string, rating: number | undefined): Promise<void> {
-  const userId = await currentUserId();
-  const { error } = await supabase
-    .from("watch_log")
-    .update({ rating: rating ?? null })
-    .eq("user_id", userId)
-    .eq("title_id", titleId);
   if (error) throw error;
 }
 

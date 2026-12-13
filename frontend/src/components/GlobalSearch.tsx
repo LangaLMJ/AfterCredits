@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import { useNavigate } from "react-router-dom";
 import { ArrowRight, Search, X } from "lucide-react";
+import TitleStatusBadge from "./TitleStatusBadge";
+import TrailerButton from "./TrailerButton";
 import LogTitleButton from "./LogTitleButton";
 import Poster from "./Poster";
 import WatchlistButton from "./WatchlistButton";
@@ -180,11 +182,13 @@ export default function GlobalSearch({ variant = "inline", onClose }: GlobalSear
                   <span className="search-result-meta">
                     <span className="type-badge type-badge-inline">{KIND_LABEL[title.kind]}</span>
                     {title.year && <span>{title.year}</span>}
+                    <TitleStatusBadge titleId={title.id} />
                   </span>
                 </div>
                 <div className="search-result-actions">
-                  <LogTitleButton titleId={title.id} compact />
-                  <WatchlistButton compact />
+                  <TrailerButton title={title} variant="compact" />
+                  <LogTitleButton title={title} compact />
+                  <WatchlistButton titleId={title.id} compact />
                 </div>
               </li>
             ))}

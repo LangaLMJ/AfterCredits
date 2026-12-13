@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, NavLink } from "react-router-dom";
 import { Search } from "lucide-react";
 import AvatarMenu from "./AvatarMenu";
 import GlobalSearch from "./GlobalSearch";
@@ -8,6 +8,12 @@ import { useAuth } from "../lib/auth-context";
 interface NavbarProps {
   variant: "public" | "app";
 }
+
+const APP_LINKS = [
+  { to: "/dashboard", label: "Dashboard" },
+  { to: "/log", label: "My log" },
+  { to: "/watchlist", label: "Watchlist" },
+];
 
 export default function Navbar({ variant }: NavbarProps) {
   const { session } = useAuth();
@@ -22,11 +28,17 @@ export default function Navbar({ variant }: NavbarProps) {
 
         {variant === "app" ? (
           <>
+            <nav className="nav-links" aria-label="Main">
+              {APP_LINKS.map(({ to, label }) => (
+                <NavLink key={to} to={to} className={({ isActive }) => `nav-link${isActive ? " nav-link-active" : ""}`}>
+                  {label}
+                </NavLink>
+              ))}
+            </nav>
             <div className="navbar-search">
               <GlobalSearch />
             </div>
-            <nav className="navbar-links">
-              <Link to="/dashboard" className="btn btn-ghost navbar-dashboard">Dashboard</Link>
+            <div className="navbar-links">
               <button
                 type="button"
                 className="icon-button navbar-search-toggle"
@@ -36,7 +48,7 @@ export default function Navbar({ variant }: NavbarProps) {
                 <Search size={20} />
               </button>
               <AvatarMenu />
-            </nav>
+            </div>
           </>
         ) : (
           <nav className="navbar-links">

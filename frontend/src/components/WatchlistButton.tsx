@@ -1,21 +1,32 @@
 import { useState, type MouseEvent } from "react";
-import { Bookmark, BookmarkCheck } from "lucide-react";
+import { Bookmark } from "lucide-react";
+import { errorMessage } from "../lib/db";
+import { useToast } from "../lib/toast-context";
+import { useWatchlist } from "../lib/watchlist-context";
 
-/**
- * Bookmark toggle for the watchlist.
- * TODO: there's no watchlist table yet, so this only remembers the choice until the page reloads.
- * Add a watchlist table (or a 'planned' watch_log status) and save it there.
- */
-export default function WatchlistButton({ compact = false }: { compact?: boolean }) {
-  const [saved, setSaved] = useState(false);
+/** Bookmark toggle for the watchlist (saved in the watchlist table). */
+export default function WatchlistButton({ titleId, compact = false }: { titleId: string; compact?: boolean }) {
+  const { ids, add, remove } = useWatchlist();
+  const { showToast } = useToast();
+  const [busy, setBusy] = useState(false);
+  const saved = ids.has(titleId);
 
-  function handleClick(e: MouseEvent) {
+  async function handleClick(e: MouseEvent) {
     e.stopPropagation();
-    setSaved((v) => !v);
+    setBusy(true);
+    try {
+      await (saved ? remove(titleId) : add(titleId));
+    } catch (err) {
+      showToast({ message: `Couldn't update your watchlist: ${errorMessage(err)}` });
+    } finally {
+      setBusy(false);
+    }
   }
 
-  const label = saved ? "On your watchlist (not saved yet)" : "Add to watchlist";
-  const icon = saved ? <BookmarkCheck size={16} /> : <Bookmark size={16} />;
+  // Filled bookmark = on the watchlist; clicking again removes it.
+  const label = saved ? "On watchlist (click to remove)" : "Add to watchlist";
+  const tooltip = saved ? "On watchlist" : "Add to watchlist";
+  const icon = <Bookmark size={16} fill={saved ? "currentColor" : "none"} />;
 
   if (compact) {
     return (
@@ -23,16 +34,24 @@ export default function WatchlistButton({ compact = false }: { compact?: boolean
         type="button"
         className={`icon-button${saved ? " icon-button-done" : ""}`}
         onClick={handleClick}
+        disabled={busy}
         aria-pressed={saved}
         aria-label={label}
-        title={label}
+        title={tooltip}
       >
         {icon}
       </button>
     );
   }
   return (
-    <button type="button" className="btn btn-sm btn-ghost" onClick={handleClick} aria-pressed={saved}>
+    <button
+      type="button"
+      className={`btn btn-sm btn-ghost${saved ? " watchlist-saved" : ""}`}
+      onClick={handleClick}
+      disabled={busy}
+      aria-pressed={saved}
+      title={tooltip}
+    >
       {icon} {saved ? "On watchlist" : "Watchlist"}
     </button>
   );

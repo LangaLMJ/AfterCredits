@@ -15,30 +15,15 @@ export interface Title {
 export const KIND_LABEL: Record<TitleKind, string> = { movie: "Movie", series: "Series", anime: "Anime" };
 
 export type WatchStatus = "watching" | "finished" | "dropped";
-export type Opinion = "liked" | "disliked";
-export type LogSource = "onboarding" | "manual";
-
-export interface WatchEntry {
-  title: Title;
-  status: WatchStatus;
-  /** 1–10, only once the user has rated it. */
-  rating?: number;
-  /** For series/anime: episodes watched out of total. */
-  progress?: { watched: number; total: number };
-  /** Quick thumbs-up/down, e.g. from onboarding picks. */
-  opinion?: Opinion;
-  source?: LogSource;
-}
+/** What the user thought of a title. There are no numeric ratings. */
+export type Opinion = "disliked" | "neutral" | "liked" | "loved";
+/** Onboarding only offers two options, to keep it fast. */
+export type OnboardingOpinion = Extract<Opinion, "liked" | "disliked">;
+export type LogSource = "onboarding" | "manual" | "log" | "feedback";
 
 export interface Recommendation {
   title: Title;
   reason: string;
-}
-
-export interface UpcomingRelease {
-  title: Title;
-  releaseDate: string; // ISO date
-  whereToWatch: string;
 }
 
 const t = (
@@ -72,12 +57,7 @@ export const MIN_LOGGED_FOR_RECS = 5;
 const byId = (id: string) => MOCK_TITLES.find((title) => title.id === id)!;
 
 export const MOCK_RECOMMENDATIONS: Recommendation[] = [
-  { title: byId("10"), reason: "You rated Neon Harbor 9/10 and tend to finish twisty mysteries." },
+  { title: byId("10"), reason: "You loved Neon Harbor and tend to finish twisty mysteries." },
   { title: byId("8"), reason: "Because you're hooked on Skyward Blade and like character-driven drama." },
   { title: byId("9"), reason: "You finished The Quiet Season. This one has the same slow-burn pacing." },
-];
-
-export const MOCK_UPCOMING: UpcomingRelease[] = [
-  { title: byId("11"), releaseDate: "2027-01-09", whereToWatch: "Crunchyroll" },
-  { title: byId("12"), releaseDate: "2027-02-14", whereToWatch: "Netflix" },
 ];

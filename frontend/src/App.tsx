@@ -1,15 +1,21 @@
 import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 import AuthProvider from "./components/AuthProvider";
+import LogPanelProvider from "./components/LogPanelProvider";
 import ProfileProvider from "./components/ProfileProvider";
+import ToastProvider from "./components/ToastProvider";
+import UserTitleStateProvider from "./components/UserTitleStateProvider";
+import WatchlistProvider from "./components/WatchlistProvider";
 import RequireAuth from "./components/RequireAuth";
 import SetupNotice from "./components/SetupNotice";
 import { isSupabaseConfigured } from "./lib/supabase";
 import Dashboard from "./pages/Dashboard";
 import Landing from "./pages/Landing";
+import MyLog from "./pages/MyLog";
 import Onboarding from "./pages/Onboarding";
 import Register from "./pages/Register";
 import SearchResults from "./pages/SearchResults";
 import Settings from "./pages/Settings";
+import Watchlist from "./pages/Watchlist";
 import SignIn from "./pages/SignIn";
 
 export default function App() {
@@ -18,6 +24,10 @@ export default function App() {
   return (
     <AuthProvider>
       <ProfileProvider>
+      <ToastProvider>
+      <WatchlistProvider>
+      <UserTitleStateProvider>
+      <LogPanelProvider>
       <BrowserRouter>
         <Routes>
           <Route path="/" element={<Landing />} />
@@ -25,12 +35,18 @@ export default function App() {
           <Route path="/register" element={<Register />} />
           <Route path="/onboarding" element={<RequireAuth><Onboarding /></RequireAuth>} />
           <Route path="/dashboard" element={<RequireAuth><Dashboard /></RequireAuth>} />
+          <Route path="/log" element={<RequireAuth><MyLog /></RequireAuth>} />
+          <Route path="/watchlist" element={<RequireAuth><Watchlist /></RequireAuth>} />
           <Route path="/search" element={<RequireAuth><SearchResults /></RequireAuth>} />
           <Route path="/settings" element={<RequireAuth><Settings /></RequireAuth>} />
           <Route path="/settings/:section" element={<RequireAuth><Settings /></RequireAuth>} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </BrowserRouter>
+      </LogPanelProvider>
+      </UserTitleStateProvider>
+      </WatchlistProvider>
+      </ToastProvider>
       </ProfileProvider>
     </AuthProvider>
   );
