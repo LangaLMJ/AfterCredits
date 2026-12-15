@@ -4,8 +4,15 @@ import { errorMessage } from "../lib/db";
 import { useToast } from "../lib/toast-context";
 import { useWatchlist } from "../lib/watchlist-context";
 
+interface WatchlistButtonProps {
+  titleId: string;
+  compact?: boolean;
+  /** Called on tap when adding, before it's saved. */
+  onAdd?: () => void;
+}
+
 /** Bookmark toggle for the watchlist (saved in the watchlist table). */
-export default function WatchlistButton({ titleId, compact = false }: { titleId: string; compact?: boolean }) {
+export default function WatchlistButton({ titleId, compact = false, onAdd }: WatchlistButtonProps) {
   const { ids, add, remove } = useWatchlist();
   const { showToast } = useToast();
   const [busy, setBusy] = useState(false);
@@ -14,6 +21,7 @@ export default function WatchlistButton({ titleId, compact = false }: { titleId:
   async function handleClick(e: MouseEvent) {
     e.stopPropagation();
     setBusy(true);
+    if (!saved) onAdd?.();
     try {
       await (saved ? remove(titleId) : add(titleId));
     } catch (err) {

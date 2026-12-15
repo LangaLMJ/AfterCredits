@@ -1,8 +1,9 @@
 import { useCallback, useRef, useState } from "react";
-import { Ban, Eye, MoreHorizontal, Sparkles, ThumbsDown, ThumbsUp, type LucideIcon } from "lucide-react";
+import { Ban, Check, Eye, MoreHorizontal, Sparkles, ThumbsDown, ThumbsUp, type LucideIcon } from "lucide-react";
 import TitleCard from "./TitleCard";
 import WatchlistButton from "./WatchlistButton";
 import { useClickOutside, useEscape } from "../lib/hooks";
+import type { CardExit, ExitReason } from "../lib/recommendation-row";
 import type { Feedback, Recommendation } from "../lib/recommendations";
 
 interface RecommendationCardProps {
@@ -12,8 +13,15 @@ interface RecommendationCardProps {
   /** Any click on the card (logging, watchlist, menu): recorded as "clicked". */
   onInteract: (rec: Recommendation) => void;
   onTrailer: (rec: Recommendation) => void;
+  onTrailerClose: (rec: Recommendation) => void;
+  /** The bookmark was tapped to add the title. */
+  onWatchlistAdd: (rec: Recommendation) => void;
+  /** Set while the card is on its way out of the row. */
+  exit?: CardExit;
   disabled?: boolean;
 }
+
+const EXIT_LABEL: Record<ExitReason, string> = { watchlisted: "Added", hidden: "Hidden", logged: "Logged" };
 
 const MENU: { label: string; icon: LucideIcon; action: Feedback | "seen" }[] = [
   { label: "More like this", icon: ThumbsUp, action: "more_like_this" },
@@ -27,7 +35,7 @@ function CardMenu({
   onFeedback,
   onAlreadySeen,
   disabled,
-}: Omit<RecommendationCardProps, "onInteract" | "onTrailer">) {
+}: Pick<RecommendationCardProps, "rec" | "onFeedback" | "onAlreadySeen" | "disabled">) {
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
   const close = useCallback(() => setOpen(false), []);
@@ -76,13 +84,26 @@ export default function RecommendationCard({
   onAlreadySeen,
   onInteract,
   onTrailer,
+  onTrailerClose,
+  onWatchlistAdd,
+  exit,
   disabled,
 }: RecommendationCardProps) {
   return (
-    <div className="rec-card" onClickCapture={() => onInteract(rec)}>
+    <div
+      className={`rec-card${exit ? " is-exiting" : ""}${exit?.phase === "leaving" ? " is-leaving" : ""}`}
+      data-title-id={rec.title.id}
+      onClickCapture={() => onInteract(rec)}
+    >
+      {exit && (
+        <span className="rec-exit-label">
+          <Check size={14} strokeWidth={3} aria-hidden="true" /> {EXIT_LABEL[exit.reason]}
+        </span>
+      )}
       <TitleCard
         title={rec.title}
         onTrailerOpen={() => onTrailer(rec)}
+        onTrailerClose={() => onTrailerClose(rec)}
         badge={<CardMenu rec={rec} onFeedback={onFeedback} onAlreadySeen={onAlreadySeen} disabled={disabled} />}
       >
         {rec.isExploration && <span className="explore-label">Something different</span>}
@@ -95,7 +116,7 @@ export default function RecommendationCard({
               </p>
             ))}
         </div>
-        <WatchlistButton titleId={rec.title.id} />
+        <WatchlistButton titleId={rec.title.id} onAdd={() => onWatchlistAdd(rec)} />
       </TitleCard>
     </div>
   );

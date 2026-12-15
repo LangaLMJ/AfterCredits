@@ -1,8 +1,8 @@
 import type { LogEntry } from "./log";
 
 /** What changed in the log: a saved entry (applied straight away), or "something
- * changed" (undo, onboarding) which means reload. */
-export type LogChange = { type: "saved"; entry: LogEntry } | { type: "changed" };
+ * changed" (undo, onboarding) which means reload. Undo says which entry it deleted. */
+export type LogChange = { type: "saved"; entry: LogEntry } | { type: "changed"; deletedId?: number };
 
 const listeners = new Set<(change: LogChange) => void>();
 

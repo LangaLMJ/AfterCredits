@@ -139,7 +139,7 @@ export async function insertLogEntry(entry: NewLogEntry): Promise<LogEntry> {
 export async function deleteLogEntry(id: number): Promise<void> {
   const { error } = await supabase.from("watch_log").delete().eq("id", id);
   if (error) throw error;
-  emitLogChange({ type: "changed" });
+  emitLogChange({ type: "changed", deletedId: id });
 }
 
 /** The latest entry per title (without resolving titles), for badges everywhere. */

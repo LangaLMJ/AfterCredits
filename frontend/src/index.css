@@ -1898,7 +1898,33 @@ a {
   pointer-events: none;
 }
 .rec-card {
+  position: relative;
   display: flex;
+}
+/* A card on its way out: label, then fade (FADE_MS in recommendation-row.ts). */
+.rec-card.is-exiting {
+  pointer-events: none;
+  transition: opacity 0.25s ease, transform 0.25s ease;
+}
+.rec-card.is-leaving {
+  opacity: 0;
+  transform: scale(0.95);
+}
+.rec-exit-label {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 11px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--accent-1), var(--accent-2));
+  color: #fff;
+  font-size: 0.8rem;
+  font-weight: 700;
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.4);
 }
 .rec-card > .title-card {
   flex: 1;

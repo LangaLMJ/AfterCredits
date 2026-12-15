@@ -3,6 +3,8 @@ import { createContext, useContext } from "react";
 export interface WatchlistState {
   ids: Set<string>;
   loading: boolean;
+  /** Goes up each time an added title has been saved. */
+  savedVersion: number;
   add: (titleId: string) => Promise<void>;
   remove: (titleId: string) => Promise<void>;
 }
@@ -10,6 +12,7 @@ export interface WatchlistState {
 export const WatchlistContext = createContext<WatchlistState>({
   ids: new Set(),
   loading: false,
+  savedVersion: 0,
   add: async () => {},
   remove: async () => {},
 });

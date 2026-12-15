@@ -35,30 +35,40 @@ export default function WatchlistProvider({ children }: { children: ReactNode })
     });
   }, []);
 
+  // One write at a time, so an Undo tapped right after adding can't reach the database first.
+  const queue = useRef<Promise<void>>(Promise.resolve());
+  const enqueue = useCallback((write: () => Promise<void>) => {
+    const result = queue.current.then(write);
+    queue.current = result.catch(() => {});
+    return result;
+  }, []);
+  const [savedVersion, setSavedVersion] = useState(0);
+
   const add = useCallback(
     async (titleId: string) => {
       change(titleId, true);
       try {
-        await addToWatchlist(titleId);
+        await enqueue(() => addToWatchlist(titleId));
+        setSavedVersion((v) => v + 1);
       } catch (err) {
         change(titleId, false);
         throw err;
       }
     },
-    [change],
+    [change, enqueue],
   );
 
   const remove = useCallback(
     async (titleId: string) => {
       change(titleId, false);
       try {
-        await removeFromWatchlist(titleId);
+        await enqueue(() => removeFromWatchlist(titleId));
       } catch (err) {
         change(titleId, true);
         throw err;
       }
     },
-    [change],
+    [change, enqueue],
   );
 
   // Logging a title as Watching, Finished or Dropped takes it off the watchlist.
@@ -84,7 +94,7 @@ export default function WatchlistProvider({ children }: { children: ReactNode })
 
   return (
     <WatchlistContext.Provider
-      value={{ ids: current?.ids ?? new Set(), loading: Boolean(userId) && !current, add, remove }}
+      value={{ ids: current?.ids ?? new Set(), loading: Boolean(userId) && !current, savedVersion, add, remove }}
     >
       {children}
     </WatchlistContext.Provider>

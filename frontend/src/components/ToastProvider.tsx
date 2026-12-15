@@ -16,7 +16,7 @@ export default function ToastProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     if (!toast) return;
-    const timer = setTimeout(() => setToast(null), TOAST_MS);
+    const timer = setTimeout(() => setToast(null), toast.durationMs ?? TOAST_MS);
     return () => clearTimeout(timer);
   }, [toast]);
 
@@ -27,17 +27,21 @@ export default function ToastProvider({ children }: { children: ReactNode }) {
         {toast && (
           <div className="toast" key={toast.id}>
             <span>{toast.message}</span>
-            {toast.action && (
-              <button
-                type="button"
-                className="toast-action"
-                onClick={() => {
-                  toast.action?.onClick();
-                  setToast(null);
-                }}
-              >
-                {toast.action.label}
-              </button>
+            {[toast.action, toast.secondaryAction].map(
+              (action) =>
+                action && (
+                  <button
+                    key={action.label}
+                    type="button"
+                    className="toast-action"
+                    onClick={() => {
+                      action.onClick();
+                      setToast(null);
+                    }}
+                  >
+                    {action.label}
+                  </button>
+                ),
             )}
             <button type="button" className="toast-close" aria-label="Dismiss" onClick={() => setToast(null)}>
               <X size={16} />

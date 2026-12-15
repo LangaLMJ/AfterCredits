@@ -1,11 +1,10 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { Check, CheckCheck, Plus, RotateCcw, Sparkles } from "lucide-react";
 import Navbar from "../components/Navbar";
 import RecommendationCard, { RecommendationSkeleton } from "../components/RecommendationCard";
 import TitleCard from "../components/TitleCard";
 import TmdbAttribution from "../components/TmdbAttribution";
-import { isAbortError } from "../lib/api";
 import { ALL_FORMATS, errorMessage, getProfile } from "../lib/db";
 import { deleteLogEntry, getWatchLog, insertLogEntry, type WatchEntry } from "../lib/log";
 import { useLogPanel } from "../lib/log-panel-context";
@@ -24,20 +23,9 @@ import {
   seasonStillAiring,
   type SeriesInfo,
 } from "../lib/series";
-import {
-  OUTCOME_STRENGTH,
-  fetchRecommendations,
-  logImpressions,
-  saveFeedback,
-  setImpressionOutcome,
-  type Feedback,
-  type Impression,
-  type ImpressionOutcome,
-  type Recommendation,
-} from "../lib/recommendations";
+import { useRecommendationRow } from "../lib/recommendation-row";
 import { isSeriesTitle } from "../lib/titles";
 import { useToast } from "../lib/toast-context";
-import { useWatchlist } from "../lib/watchlist-context";
 import type { TitleKind } from "../mock/titles";
 
 /** Once someone has logged this many titles we stop saying we're still learning. */
@@ -48,14 +36,7 @@ const STALE_DAYS = 60;
 const SNOOZE_DAYS = 30;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const SNOOZE_KEY = "aftercredits.stillWatchingSnoozed";
-const RECOMMENDATION_COUNT = 12;
 const FORMAT_CHIP: Record<TitleKind, string> = { movie: "Movies", series: "Series", anime: "Anime" };
-
-const FEEDBACK_TOAST: Record<Feedback, string> = {
-  more_like_this: "Got it: more like this",
-  less_like_this: "Got it: less like this",
-  not_interested: "We won't suggest that again",
-};
 
 // TODO: there's no "paused" status yet, so Paused only hides the prompt on this device.
 function readSnoozes(): Record<string, number> {
@@ -84,86 +65,7 @@ export default function Dashboard() {
   const [loadError, setLoadError] = useState("");
   const [busyId, setBusyId] = useState<string | null>(null);
   const [snoozes, setSnoozes] = useState(readSnoozes);
-  const { ids: watchlistIds } = useWatchlist();
-  const [recs, setRecs] = useState<{ engineVersion: string; items: Recommendation[] } | null>(null);
-  const [recsError, setRecsError] = useState("");
-  /** null = "All": the balanced mix across the user's formats. */
-  const [recFormat, setRecFormat] = useState<TitleKind | null>(null);
-  /** Bumped to refetch recommendations (Retry, feedback). */
-  const [recsKey, setRecsKey] = useState(0);
-  /** Fades the row while it refreshes after feedback. */
-  const [refreshing, setRefreshing] = useState(false);
-  /** Impressions shown on this visit, by title id. id -1 = still being saved. */
-  const impressions = useRef(new Map<string, Impression>());
-
-  // Recommendations: on mount, after every log change, and after feedback/Retry.
-  // The backend recomputes as soon as the log changes and caches for 10 minutes otherwise.
-  useEffect(() => {
-    const controller = new AbortController();
-    fetchRecommendations(RECOMMENDATION_COUNT, recFormat, controller.signal)
-      .then((result) => {
-        setRecs(result);
-        setRecsError("");
-      })
-      .catch((err) => {
-        if (!isAbortError(err)) setRecsError(errorMessage(err));
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) setRefreshing(false);
-      });
-    return () => controller.abort();
-  }, [logVersion, recsKey, recFormat]);
-
-  // Log an impression for each recommendation the first time it's shown on this visit.
-  useEffect(() => {
-    if (!recs) return;
-    const fresh = recs.items
-      .map((rec, position) => ({
-        titleId: rec.title.id,
-        titleKind: rec.title.kind,
-        position,
-        reasonText: rec.reasons.join(" · "),
-        isExploration: rec.isExploration,
-      }))
-      .filter((item) => !impressions.current.has(item.titleId));
-    if (fresh.length === 0) return;
-    for (const item of fresh) {
-      impressions.current.set(item.titleId, { id: -1, titleId: item.titleId, shownAt: "", outcome: null });
-    }
-    logImpressions(fresh, recs.engineVersion)
-      .then((saved) => saved.forEach((imp) => impressions.current.set(imp.titleId, imp)))
-      .catch((err) => {
-        // Analytics only: never get in the user's way.
-        console.warn("Couldn't log impressions:", errorMessage(err));
-        fresh.forEach((item) => impressions.current.delete(item.titleId));
-      });
-  }, [recs]);
-
-  const recordOutcome = useCallback((titleId: string, outcome: ImpressionOutcome) => {
-    const imp = impressions.current.get(titleId);
-    if (!imp || imp.id < 0 || imp.outcome === outcome) return;
-    if (imp.outcome && OUTCOME_STRENGTH[imp.outcome] > OUTCOME_STRENGTH[outcome]) return;
-    imp.outcome = outcome;
-    setImpressionOutcome(imp.id, outcome).catch((err) =>
-      console.warn("Couldn't update impression:", errorMessage(err)),
-    );
-  }, []);
-
-  // Logged (with or without an opinion) after being recommended.
-  useEffect(() => {
-    if (!data) return;
-    for (const { entry } of data.log) {
-      const imp = impressions.current.get(entry.titleId);
-      if (imp && imp.id > 0 && new Date(entry.createdAt) > new Date(imp.shownAt)) {
-        recordOutcome(entry.titleId, entry.opinion ?? "logged");
-      }
-    }
-  }, [data, recordOutcome]);
-
-  // Added to the watchlist after being recommended.
-  useEffect(() => {
-    for (const id of watchlistIds) recordOutcome(id, "watchlisted");
-  }, [watchlistIds, recordOutcome]);
+  const recs = useRecommendationRow(data?.log);
 
   /** Bumped when the background TMDB refresh brings new episode data. */
   const [seriesVersion, setSeriesVersion] = useState(0);
@@ -230,28 +132,6 @@ export default function Dashboard() {
     const snoozedUntil = snoozes[title.id] ?? 0;
     return stale && snoozedUntil < data.loadedAt;
   });
-
-  async function giveFeedback(rec: Recommendation, feedback: Feedback) {
-    setRefreshing(true);
-    try {
-      await saveFeedback(rec.title.id, feedback);
-      if (feedback === "not_interested") {
-        recordOutcome(rec.title.id, "dismissed");
-        setRecs((r) => r && { ...r, items: r.items.filter((i) => i.title.id !== rec.title.id) });
-      }
-      showToast({ message: FEEDBACK_TOAST[feedback] });
-      setRecsKey((k) => k + 1);
-    } catch (err) {
-      setRefreshing(false);
-      showToast({ message: `Couldn't save: ${errorMessage(err)}` });
-    }
-  }
-
-  function retryRecommendations() {
-    setRecs(null);
-    setRecsError("");
-    setRecsKey((k) => k + 1);
-  }
 
   /** Saves progress: an exact episode, "caught_up" (no exact episode known), or null to
    * re-save the current position ("Still watching? Yes"). */
@@ -366,28 +246,23 @@ export default function Dashboard() {
                     <button
                       key={value ?? "all"}
                       type="button"
-                      className={`chip${recFormat === value ? " chip-active" : ""}`}
-                      aria-pressed={recFormat === value}
-                      onClick={() => {
-                        if (value === recFormat) return;
-                        setRecs(null);
-                        setRecsError("");
-                        setRecFormat(value);
-                      }}
+                      className={`chip${recs.format === value ? " chip-active" : ""}`}
+                      aria-pressed={recs.format === value}
+                      onClick={() => recs.changeFormat(value)}
                     >
                       {value ? FORMAT_CHIP[value] : "All"}
                     </button>
                   ))}
                 </div>
               )}
-              {recsError && !recs ? (
+              {recs.error && !recs.items ? (
                 <div className="rec-error" role="alert">
-                  <p className="form-error">Couldn't load recommendations: {recsError}</p>
-                  <button type="button" className="btn btn-ghost btn-sm" onClick={retryRecommendations}>
+                  <p className="form-error">Couldn't load recommendations: {recs.error}</p>
+                  <button type="button" className="btn btn-ghost btn-sm" onClick={recs.retry}>
                     <RotateCcw size={15} /> Retry
                   </button>
                 </div>
-              ) : !recs ? (
+              ) : !recs.items ? (
                 <div className="card-row" aria-busy="true" aria-label="Loading recommendations">
                   {Array.from({ length: 6 }, (_, i) => (
                     <RecommendationSkeleton key={i} />
@@ -399,16 +274,22 @@ export default function Dashboard() {
                   <Link to="/onboarding" className="link">Pick some now</Link>
                 </p>
               ) : (
-                <div className={`card-row rec-row${refreshing ? " is-refreshing" : ""}`}>
+                <div ref={recs.rowRef} className={`card-row rec-row${recs.refreshing ? " is-refreshing" : ""}`}>
                   {recs.items.map((rec) => (
                     <RecommendationCard
                       key={rec.title.id}
                       rec={rec}
-                      disabled={refreshing}
-                      onFeedback={(r, feedback) => void giveFeedback(r, feedback)}
+                      exit={recs.exits.get(rec.title.id)}
+                      disabled={recs.refreshing}
+                      onFeedback={(r, feedback) => void recs.giveFeedback(r.title.id, feedback)}
                       onAlreadySeen={(r) => openLogPanel(r.title, { initialChoice: "finished" })}
-                      onInteract={(r) => recordOutcome(r.title.id, "clicked")}
-                      onTrailer={(r) => recordOutcome(r.title.id, "trailer")}
+                      onInteract={(r) => recs.recordOutcome(r.title.id, "clicked")}
+                      onTrailer={(r) => {
+                        recs.openTrailer(r.title.id);
+                        recs.recordOutcome(r.title.id, "trailer");
+                      }}
+                      onTrailerClose={(r) => recs.closeTrailer(r.title.id)}
+                      onWatchlistAdd={(r) => recs.showAddedToast(r.title.id)}
                     />
                   ))}
                 </div>

@@ -20,6 +20,7 @@ interface TitleCardProps {
   trailer?: boolean;
   /** Called when a trailer is opened from this card. */
   onTrailerOpen?: () => void;
+  onTrailerClose?: () => void;
   /** Extra content under the title name: progress, reason, buttons, etc. */
   children?: ReactNode;
 }
@@ -31,6 +32,7 @@ export default function TitleCard({
   showState = true,
   trailer = true,
   onTrailerOpen,
+  onTrailerClose,
   children,
 }: TitleCardProps) {
   const { openLogPanel } = useLogPanel();
@@ -56,7 +58,7 @@ export default function TitleCard({
         )}
         {trailer && (
           <div className="card-trailer">
-            <TrailerButton title={title} variant="poster" onOpen={onTrailerOpen} />
+            <TrailerButton title={title} variant="poster" onOpen={onTrailerOpen} onClose={onTrailerClose} />
           </div>
         )}
         {loggable && (

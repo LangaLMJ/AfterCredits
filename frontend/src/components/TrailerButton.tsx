@@ -13,11 +13,12 @@ interface TrailerButtonProps {
   variant?: "poster" | "compact" | "button";
   /** Called when the trailer actually opens (recommendations record it). */
   onOpen?: () => void;
+  onClose?: () => void;
 }
 
 /** "▶ Trailer". Looks the trailer up lazily (hover, focus or click), and shows
  * "No trailer available" instead once we know there isn't one. */
-export default function TrailerButton({ title, variant = "button", onOpen }: TrailerButtonProps) {
+export default function TrailerButton({ title, variant = "button", onOpen, onClose }: TrailerButtonProps) {
   const { entry } = useTitleState(title.id);
   // For a series they're partway through, try that season's trailer first.
   const season = title.id.startsWith("tv-") ? entry?.seasonNumber : null;
@@ -73,7 +74,16 @@ export default function TrailerButton({ title, variant = "button", onOpen }: Tra
           <Play size={15} /> Trailer
         </button>
       )}
-      {open && <TrailerModal title={title} trailer={open} onClose={() => setOpen(null)} />}
+      {open && (
+        <TrailerModal
+          title={title}
+          trailer={open}
+          onClose={() => {
+            setOpen(null);
+            onClose?.();
+          }}
+        />
+      )}
     </>
   );
 }

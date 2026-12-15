@@ -16,7 +16,8 @@ import {
 import { useLogPanel, type PanelChoice } from "../lib/log-panel-context";
 import { BUCKET_LABEL, isCaughtUpAt, refreshSeriesInfo, type SeriesInfo } from "../lib/series";
 import { isSeriesTitle } from "../lib/titles";
-import { useToast } from "../lib/toast-context";
+import { REMOVAL_TOAST_MS, useToast } from "../lib/toast-context";
+import { useTitleState } from "../lib/user-title-state";
 import { useWatchlist } from "../lib/watchlist-context";
 import { KIND_LABEL, type Opinion, type Title } from "../mock/titles";
 
@@ -49,6 +50,7 @@ export default function LogPanel({ title, initialChoice, onClose }: LogPanelProp
   const { showToast } = useToast();
   const { bumpLogVersion } = useLogPanel();
   const watchlist = useWatchlist();
+  const firstLog = useTitleState(title.id).entry === null;
   const isSeries = isSeriesTitle(title);
 
   const [series, setSeries] = useState<SeriesInfo | null>(null);
@@ -159,7 +161,8 @@ export default function LogPanel({ title, initialChoice, onClose }: LogPanelProp
       bumpLogVersion();
       onClose();
       showToast({
-        message: "Saved",
+        message: firstLog ? "Logged" : "Saved",
+        durationMs: firstLog ? REMOVAL_TOAST_MS : undefined,
         action: {
           label: "Undo",
           onClick: () => {

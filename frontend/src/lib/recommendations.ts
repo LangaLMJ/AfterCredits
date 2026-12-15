@@ -48,17 +48,28 @@ export async function fetchRecommendations(limit = 12, format: TitleKind | null 
 }
 
 /** "More like this", "Less like this" and "Not interested" are saved to the log as
- * feedback rows; they never change the title's status or opinion. */
-export async function saveFeedback(titleId: string, feedback: Feedback): Promise<void> {
+ * feedback rows; they never change the title's status or opinion. Returns the row's id, for Undo. */
+export async function saveFeedback(titleId: string, feedback: Feedback): Promise<number> {
   const userId = await currentUserId();
-  const { error } = await supabase.from("watch_log").insert({
-    user_id: userId,
-    title_id: titleId,
-    status: null,
-    opinion: null,
-    source: "feedback",
-    feedback,
-  });
+  const { data, error } = await supabase
+    .from("watch_log")
+    .insert({
+      user_id: userId,
+      title_id: titleId,
+      status: null,
+      opinion: null,
+      source: "feedback",
+      feedback,
+    })
+    .select("id")
+    .single<{ id: number }>();
+  if (error) throw error;
+  return data.id;
+}
+
+/** Used by Undo. */
+export async function deleteFeedback(id: number): Promise<void> {
+  const { error } = await supabase.from("watch_log").delete().eq("id", id).eq("source", "feedback");
   if (error) throw error;
 }
 
@@ -86,10 +97,11 @@ export async function logImpressions(
   return data.map((r) => ({ id: r.id, titleId: r.title_id, shownAt: r.shown_at, outcome: null }));
 }
 
-export async function setImpressionOutcome(id: number, outcome: ImpressionOutcome): Promise<void> {
+/** null clears the outcome (Undo). */
+export async function setImpressionOutcome(id: number, outcome: ImpressionOutcome | null): Promise<void> {
   const { error } = await supabase
     .from("impressions")
-    .update({ outcome, outcome_at: new Date().toISOString() })
+    .update({ outcome, outcome_at: outcome && new Date().toISOString() })
     .eq("id", id);
   if (error) throw error;
 }
