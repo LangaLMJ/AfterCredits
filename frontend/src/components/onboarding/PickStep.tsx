@@ -2,10 +2,9 @@ import { useEffect, useState } from "react";
 import { ArrowLeft, Heart, Search, ThumbsDown } from "lucide-react";
 import Poster from "../Poster";
 import { getOnboardingTitles, isAbortError, searchTitles } from "../../lib/api";
-import { errorMessage } from "../../lib/db";
+import { MIN_PICKS, errorMessage } from "../../lib/db";
 import { KIND_LABEL, type OnboardingOpinion, type Title, type TitleKind } from "../../mock/titles";
 
-export const MIN_PICKS = 5;
 export const TARGET_PICKS = 10;
 
 const PLURAL_LABEL: Record<TitleKind, string> = { movie: "Movies", series: "Series", anime: "Anime" };
@@ -26,6 +25,8 @@ interface ListState {
 const EMPTY_LIST: ListState = { titles: [], loading: true, error: "" };
 
 interface PickStepProps {
+  /** Picking again after a taste reset, rather than as step 2 of onboarding. */
+  fresh?: boolean;
   formats: TitleKind[];
   region: string;
   picks: Map<string, Pick>;
@@ -37,6 +38,7 @@ interface PickStepProps {
 }
 
 export default function PickStep({
+  fresh = false,
   formats,
   region,
   picks,
@@ -94,8 +96,10 @@ export default function PickStep({
       <button type="button" className="link-button back-link" onClick={onBack}>
         <ArrowLeft size={16} /> Back
       </button>
-      <p className="eyebrow">Step 2 of 2</p>
-      <h1 className="onboarding-title">Pick 5 to 10 you've watched</h1>
+      <p className="eyebrow">{fresh ? "Start fresh" : "Step 2 of 2"}</p>
+      <h1 className="onboarding-title">
+        {fresh ? `Pick ${MIN_PICKS} titles you've enjoyed` : "Pick 5 to 10 you've watched"}
+      </h1>
       <p className="muted onboarding-subtitle">
         Tap once if you liked it, again if you didn't, and a third time to clear it.
       </p>

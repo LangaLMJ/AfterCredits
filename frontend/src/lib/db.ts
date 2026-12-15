@@ -12,11 +12,16 @@ export interface Profile {
   avatarColor: string;
   /** Genres the user never wants to see. */
   neverShow: string[];
+  /** Recommendations only learn from what happened since then. null = never reset. */
+  tasteResetAt: string | null;
 }
 
 export type ProfileUpdate = Partial<
   Pick<Profile, "username" | "formats" | "country" | "avatarUrl" | "avatarColor" | "neverShow">
 >;
+
+/** Fewest titles to pick during onboarding, or after a taste reset. */
+export const MIN_PICKS = 5;
 
 export const ALL_FORMATS: TitleKind[] = ["movie", "series", "anime"];
 
@@ -28,6 +33,7 @@ interface ProfileRow {
   avatar_url: string | null;
   avatar_color: string;
   never_show: string[];
+  taste_reset_at: string | null;
 }
 
 export async function currentUserId(): Promise<string> {
@@ -41,7 +47,7 @@ export async function getProfile(): Promise<Profile> {
   const userId = await currentUserId();
   const { data, error } = await supabase
     .from("profiles")
-    .select("username, formats, country, onboarded, avatar_url, avatar_color, never_show")
+    .select("username, formats, country, onboarded, avatar_url, avatar_color, never_show, taste_reset_at")
     .eq("id", userId)
     .single<ProfileRow>();
   if (error) throw error;
@@ -54,7 +60,22 @@ export async function getProfile(): Promise<Profile> {
     avatarUrl: data.avatar_url,
     avatarColor: data.avatar_color,
     neverShow: data.never_show ?? [],
+    tasteResetAt: data.taste_reset_at,
   };
+}
+
+/** "now" resets learned taste; an earlier value (or null) undoes that. Returns what was saved.
+ * "now" is filled in by Postgres, so a wrong clock on this device can't hide new log entries. */
+export async function saveTasteReset(at: string | null): Promise<string | null> {
+  const userId = await currentUserId();
+  const { data, error } = await supabase
+    .from("profiles")
+    .update({ taste_reset_at: at })
+    .eq("id", userId)
+    .select("taste_reset_at")
+    .single<{ taste_reset_at: string | null }>();
+  if (error) throw error;
+  return data.taste_reset_at;
 }
 
 export async function updateProfile(update: ProfileUpdate): Promise<void> {
@@ -70,27 +91,30 @@ export async function updateProfile(update: ProfileUpdate): Promise<void> {
   if (error) throw error;
 }
 
-/** Saves onboarding choices and picks (as log entries with source "onboarding"). */
+/** Saves picks as log entries with source "onboarding". */
+export async function saveOnboardingPicks(picks: Map<string, OnboardingOpinion>): Promise<void> {
+  if (picks.size === 0) return;
+  const userId = await currentUserId();
+  const rows = [...picks].map(([titleId, opinion]) => ({
+    user_id: userId,
+    title_id: titleId,
+    status: null, // onboarding says what they thought, not whether they finished it
+    opinion,
+    source: "onboarding" as const,
+  }));
+  const { error } = await supabase.from("watch_log").insert(rows);
+  if (error) throw error;
+  emitLogChange({ type: "changed" });
+}
+
+/** Saves onboarding choices and picks. */
 export async function completeOnboarding(
   formats: TitleKind[],
   country: string,
   picks: Map<string, OnboardingOpinion>,
 ): Promise<void> {
+  await saveOnboardingPicks(picks);
   const userId = await currentUserId();
-
-  if (picks.size > 0) {
-    const rows = [...picks].map(([titleId, opinion]) => ({
-      user_id: userId,
-      title_id: titleId,
-      status: null, // onboarding says what they thought, not whether they finished it
-      opinion,
-      source: "onboarding" as const,
-    }));
-    const { error } = await supabase.from("watch_log").insert(rows);
-    if (error) throw error;
-    emitLogChange({ type: "changed" });
-  }
-
   const { error } = await supabase
     .from("profiles")
     .update({ formats, country, onboarded: true })

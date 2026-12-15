@@ -182,7 +182,7 @@ def _load_user(token: str, user_id: str) -> dict[str, Any]:
     optional_select = timing.bind(_optional_select)
     with ThreadPoolExecutor(max_workers=5) as pool:
         futures = {
-            "profile": pool.submit(select, token, "profiles", {"select": "formats,never_show", "id": me}),
+            "profile": pool.submit(select, token, "profiles", {"select": "formats,never_show,taste_reset_at", "id": me}),
             "log": pool.submit(
                 select,
                 token,
@@ -195,7 +195,7 @@ def _load_user(token: str, user_id: str) -> dict[str, Any]:
                 token,
                 "impressions",
                 {
-                    "select": "title_kind,outcome",
+                    "select": "title_kind,outcome,shown_at",
                     "user_id": me,
                     "title_kind": "not.is.null",
                     "order": "shown_at.desc",
@@ -225,6 +225,7 @@ def _fingerprint(user: dict[str, Any], limit: int, format_filter: str | None) ->
         "trailers": sorted((r["title_id"], r["created_at"]) for r in user["trailers"]),
         "formats": sorted(profile.get("formats") or []),
         "never_show": sorted(profile.get("never_show") or []),
+        "taste_reset_at": profile.get("taste_reset_at"),
         "limit": limit,
         "format": format_filter,
     }
@@ -259,27 +260,32 @@ def recommendations(token: str, limit: int = 12, format_filter: str | None = Non
 
 def _compute(token: str, user: dict[str, Any], limit: int, format_filter: str | None) -> dict[str, Any]:
     empty = {"engine_version": engine.ENGINE_VERSION, "items": [], "debug": {}}
+    profile_row = user["profile"]
+    reset_at = _parse_time(profile_row["taste_reset_at"]) if profile_row.get("taste_reset_at") else None
     entries = [_entry(r) for r in user["log"]]
-    if not any(e.source != "feedback" for e in entries):
+    # Only what's been logged since the last taste reset teaches us anything. With nothing
+    # yet, they're back to where a new user starts.
+    taste_entries = engine.since_reset(entries, reset_at)
+    if not any(e.source != "feedback" for e in taste_entries):
         return empty
 
-    profile_row = user["profile"]
     user_formats = set(profile_row.get("formats") or tmdb.ALL_TYPES)
     # "All" = the user's chosen formats, balanced. A chip = just that format.
     chosen = [format_filter] if format_filter else [f for f in tmdb.ALL_TYPES if f in user_formats]
     never_show = set(profile_row.get("never_show") or [])
     watchlist = set(user["watchlist"])
     now = datetime.now(timezone.utc)
-    trailer_views = [
-        engine.TrailerView(r["title_id"], r["watched_seconds"], _parse_time(r["created_at"])) for r in user["trailers"]
-    ]
+    trailer_views = engine.since_reset(
+        [engine.TrailerView(r["title_id"], r["watched_seconds"], _parse_time(r["created_at"])) for r in user["trailers"]],
+        reset_at,
+    )
 
     # 1. Features for everything the user has logged, given feedback on or watched a trailer of.
-    profile_ids = list(dict.fromkeys([e.title_id for e in entries] + [v.title_id for v in trailer_views]))
+    profile_ids = list(dict.fromkeys([e.title_id for e in taste_entries] + [v.title_id for v in trailer_views]))
     with timing.step("profile features"):
         logged_rows = load_features(token, profile_ids[:MAX_PROFILE_TITLES])
     titles = {tid: _info_from_row(row) for tid, row in logged_rows.items()}
-    profile = engine.build_profile(entries, titles, now, trailer_views)
+    profile = engine.build_profile(entries, titles, now, trailer_views, reset_at)
     names = {tid: row.get("name") or "a title you logged" for tid, row in logged_rows.items()}
 
     # 2. Candidate pools per format: TMDB recommendations/similar for the user's
@@ -329,9 +335,13 @@ def _compute(token: str, user: dict[str, Any], limit: int, format_filter: str | 
             display[c.title.title_id] = _display_from_row(row)
 
     # 4. Slots per format from engagement and recent impressions, then rank.
-    impressions = [(r["title_kind"], r.get("outcome")) for r in user["impressions"]]
+    impressions = [
+        (r["title_kind"], r.get("outcome"))
+        for r in user["impressions"]
+        if reset_at is None or _parse_time(r["shown_at"]) >= reset_at
+    ]
     minimums = {f: engine.format_minimum([o for k, o in impressions if k == f]) for f in chosen}
-    engagement = engine.format_engagement(entries, titles, impressions, now)
+    engagement = engine.format_engagement(taste_entries, titles, impressions, now)
     debug: dict[str, Any] = {}
     ranked = engine.rank(
         shortlist,

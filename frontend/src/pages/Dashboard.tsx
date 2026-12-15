@@ -3,10 +3,11 @@ import { Link } from "react-router-dom";
 import { Check, CheckCheck, Plus, RotateCcw, Sparkles } from "lucide-react";
 import Navbar from "../components/Navbar";
 import RecommendationCard, { RecommendationSkeleton } from "../components/RecommendationCard";
+import StartFreshCard from "../components/StartFreshCard";
 import TitleCard from "../components/TitleCard";
 import TmdbAttribution from "../components/TmdbAttribution";
-import { ALL_FORMATS, errorMessage, getProfile } from "../lib/db";
-import { deleteLogEntry, getWatchLog, insertLogEntry, type WatchEntry } from "../lib/log";
+import { ALL_FORMATS, MIN_PICKS, errorMessage, getProfile } from "../lib/db";
+import { countLoggedSince, deleteLogEntry, getWatchLog, insertLogEntry, type WatchEntry } from "../lib/log";
 import { useLogPanel } from "../lib/log-panel-context";
 import { dismissPrompt, getDismissedPrompts } from "../lib/prompts";
 import {
@@ -54,6 +55,8 @@ interface Loaded {
   series: Map<string, SeriesInfo>;
   /** Shows whose "Mark as finished?" prompt has been answered. */
   finishDismissed: Set<string>;
+  /** Taste was reset and there's little to learn from yet. */
+  startFresh: boolean;
   /** When the data was loaded (used for "today" and staleness, outside render). */
   loadedAt: number;
 }
@@ -80,9 +83,19 @@ export default function Dashboard() {
         getWatchLog(),
         getDismissedPrompts("finish").catch(() => new Set<string>()),
       ]);
+      const { tasteResetAt } = profile;
+      const startFresh = tasteResetAt !== null && (await countLoggedSince(tasteResetAt)) < MIN_PICKS;
       const watchingIds = log.filter((w) => w.entry.status === "watching").map((w) => w.title.id);
       const series = await readSeriesInfo(watchingIds).catch(() => new Map<string, SeriesInfo>());
-      return { username: profile.username, formats: profile.formats, log, series, finishDismissed, loadedAt: Date.now() };
+      return {
+        username: profile.username,
+        formats: profile.formats,
+        log,
+        series,
+        finishDismissed,
+        startFresh,
+        loadedAt: Date.now(),
+      };
     })()
       .then((loaded) => {
         if (cancelled) return;
@@ -236,6 +249,8 @@ export default function Dashboard() {
           <p className="form-error dash-alert" role="alert">Couldn't load your dashboard: {loadError}</p>
         ) : (
           <>
+            {data?.startFresh && <StartFreshCard />}
+
             <section className="dash-section">
               <h2 className="section-title">
                 <Sparkles size={20} className="section-icon" /> For you
@@ -271,7 +286,7 @@ export default function Dashboard() {
               ) : recs.items.length === 0 ? (
                 <p className="muted empty">
                   Log a few titles to get recommendations.{" "}
-                  <Link to="/onboarding" className="link">Pick some now</Link>
+                  {!data?.startFresh && <Link to="/onboarding" className="link">Pick some now</Link>}
                 </p>
               ) : (
                 <div ref={recs.rowRef} className={`card-row rec-row${recs.refreshing ? " is-refreshing" : ""}`}>

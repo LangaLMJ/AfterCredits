@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { useAuth } from "../lib/auth-context";
-import { errorMessage, getProfile, updateProfile, type Profile, type ProfileUpdate } from "../lib/db";
+import { errorMessage, getProfile, saveTasteReset, updateProfile, type Profile, type ProfileUpdate } from "../lib/db";
 import { ProfileContext } from "../lib/profile-context";
 
 interface Loaded {
@@ -32,6 +32,11 @@ export default function ProfileProvider({ children }: { children: ReactNode }) {
     setLoaded((prev) => (prev?.profile ? { ...prev, profile: { ...prev.profile, ...changes } } : prev));
   }, []);
 
+  const setTasteReset = useCallback(async (at: string | null) => {
+    const tasteResetAt = await saveTasteReset(at);
+    setLoaded((prev) => (prev?.profile ? { ...prev, profile: { ...prev.profile, tasteResetAt } } : prev));
+  }, []);
+
   const reload = useCallback(() => setVersion((v) => v + 1), []);
 
   // Ignore a profile that belongs to a previous session.
@@ -44,6 +49,7 @@ export default function ProfileProvider({ children }: { children: ReactNode }) {
         loading: Boolean(userId) && !current,
         error: current?.error ?? "",
         update,
+        setTasteReset,
         reload,
       }}
     >

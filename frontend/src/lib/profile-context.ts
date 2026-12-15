@@ -7,6 +7,8 @@ export interface ProfileState {
   error: string;
   /** Saves to Supabase, then updates the shared profile everywhere. */
   update: (update: ProfileUpdate) => Promise<void>;
+  /** Sets when learned taste was last reset: "now", or an earlier value to undo. */
+  setTasteReset: (at: string | null) => Promise<void>;
   reload: () => void;
 }
 
@@ -15,6 +17,7 @@ export const ProfileContext = createContext<ProfileState>({
   loading: false,
   error: "",
   update: async () => {},
+  setTasteReset: async () => {},
   reload: () => {},
 });
 

@@ -142,6 +142,29 @@ export async function deleteLogEntry(id: number): Promise<void> {
   emitLogChange({ type: "changed", deletedId: id });
 }
 
+/** The current entry from one title's rows, newest first. Picking an already logged title
+ * after a taste reset adds an onboarding row without a status; that mustn't hide that it's
+ * finished, or how far they've got. */
+function currentEntry(rows: LogRow[]): LogEntry {
+  const newest = rows[0];
+  const logged = newest.source === "onboarding" ? rows.find((r) => r.status) : undefined;
+  return fromRow(logged ? { ...logged, opinion: logged.opinion ?? newest.opinion } : newest);
+}
+
+/** How many titles have been logged or picked since `since`. */
+export async function countLoggedSince(since: string): Promise<number> {
+  const userId = await currentUserId();
+  const { data, error } = await supabase
+    .from("watch_log")
+    .select("title_id")
+    .eq("user_id", userId)
+    .neq("source", "feedback")
+    .gte("created_at", since)
+    .returns<{ title_id: string }[]>();
+  if (error) throw error;
+  return new Set(data.map((r) => r.title_id)).size;
+}
+
 /** The latest entry per title (without resolving titles), for badges everywhere. */
 export async function getLatestEntries(): Promise<Map<string, LogEntry>> {
   const userId = await currentUserId();
@@ -154,11 +177,13 @@ export async function getLatestEntries(): Promise<Map<string, LogEntry>> {
     .order("id", { ascending: false })
     .returns<LogRow[]>();
   if (error) throw error;
-  const latest = new Map<string, LogEntry>();
+  const byTitle = new Map<string, LogRow[]>();
   for (const row of data) {
-    if (!latest.has(row.title_id)) latest.set(row.title_id, fromRow(row));
+    const rows = byTitle.get(row.title_id);
+    if (rows) rows.push(row);
+    else byTitle.set(row.title_id, [row]);
   }
-  return latest;
+  return new Map([...byTitle].map(([titleId, rows]) => [titleId, currentEntry(rows)]));
 }
 
 export async function getLatestEntry(titleId: string): Promise<LogEntry | null> {
@@ -171,10 +196,9 @@ export async function getLatestEntry(titleId: string): Promise<LogEntry | null> 
     .neq("source", "feedback")
     .order("created_at", { ascending: false })
     .order("id", { ascending: false })
-    .limit(1)
-    .maybeSingle<LogRow>();
+    .returns<LogRow[]>();
   if (error) throw error;
-  return data ? fromRow(data) : null;
+  return data.length > 0 ? currentEntry(data) : null;
 }
 
 /** The user's log: the latest entry for each title, newest first. Feedback rows

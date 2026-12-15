@@ -14,7 +14,7 @@ from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from datetime import datetime
 from itertools import combinations
-from typing import Iterable
+from typing import Iterable, TypeVar
 
 ENGINE_VERSION = "v1"
 
@@ -147,6 +147,10 @@ class TrailerView:
     title_id: str
     watched_seconds: int
     created_at: datetime
+
+
+# A row with a created_at, for since_reset.
+Dated = TypeVar("Dated", Entry, TrailerView)
 
 
 @dataclass
@@ -308,12 +312,26 @@ def latest_entries(entries: Iterable[Entry]) -> dict[str, Entry]:
     return latest
 
 
+def since_reset(rows: Iterable[Dated], taste_reset_at: datetime | None) -> list[Dated]:
+    """The rows to learn from: only those created since the user last reset their taste.
+    Goes by when the row was created, whatever its watched_when says."""
+    return [r for r in rows if taste_reset_at is None or r.created_at >= taste_reset_at]
+
+
 def build_profile(
     entries: list[Entry],
     titles: dict[str, TitleInfo],
     now: datetime,
     trailer_views: Iterable[TrailerView] = (),
+    taste_reset_at: datetime | None = None,
 ) -> Profile:
+    # A taste reset forgets what was learned, not what was logged or hidden: those
+    # titles still aren't recommended again.
+    logged = {e.title_id for e in entries if e.source != "feedback"}
+    dismissed = {e.title_id for e in entries if e.source == "feedback" and e.feedback == "not_interested"}
+    entries = since_reset(entries, taste_reset_at)
+    trailer_views = since_reset(trailer_views, taste_reset_at)
+
     latest = latest_entries(entries)
     # History: a title counts as a rewatch if any of its entries says so.
     rewatched = {e.title_id for e in entries if e.source != "feedback" and e.is_rewatch}
@@ -347,15 +365,10 @@ def build_profile(
             weights[feat] += w * d
             evidence[feat] += 1
 
-    # Feedback: the latest "more/less like this" per title, plus every "not interested".
-    dismissed: set[str] = set()
+    # Feedback: the latest "more/less like this" per title.
     latest_feedback: dict[str, Entry] = {}
     for e in entries:
-        if e.source != "feedback":
-            continue
-        if e.feedback == "not_interested":
-            dismissed.add(e.title_id)
-        elif e.feedback in FEEDBACK_WEIGHT:
+        if e.source == "feedback" and e.feedback in FEEDBACK_WEIGHT:
             cur = latest_feedback.get(e.title_id)
             if cur is None or (e.created_at, e.id) > (cur.created_at, cur.id):
                 latest_feedback[e.title_id] = e
@@ -389,7 +402,7 @@ def build_profile(
         evidence=evidence,
         title_signal=title_signal,
         title_opinion={tid: e.opinion for tid, e in latest.items()},
-        logged=set(latest),
+        logged=logged,
         dismissed=dismissed,
     )
 

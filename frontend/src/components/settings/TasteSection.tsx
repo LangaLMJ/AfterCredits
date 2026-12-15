@@ -2,9 +2,11 @@ import { useState } from "react";
 import { Check, RotateCcw } from "lucide-react";
 import ConfirmDialog from "../ConfirmDialog";
 import SaveIndicator from "../SaveIndicator";
-import { ALL_FORMATS, type Profile } from "../../lib/db";
+import { ALL_FORMATS, errorMessage, type Profile } from "../../lib/db";
 import { useSaveState } from "../../lib/hooks";
+import { useLogPanel } from "../../lib/log-panel-context";
 import { useProfile } from "../../lib/profile-context";
+import { useToast } from "../../lib/toast-context";
 import type { TitleKind } from "../../mock/titles";
 
 const FORMAT_LABEL: Record<TitleKind, string> = { movie: "Movies", series: "Series", anime: "Anime" };
@@ -17,12 +19,14 @@ const GENRES = [
 ];
 
 export default function TasteSection({ profile }: { profile: Profile }) {
-  const { update } = useProfile();
+  const { update, setTasteReset } = useProfile();
+  const { bumpLogVersion } = useLogPanel();
+  const { showToast } = useToast();
   const formatsSave = useSaveState();
   const genresSave = useSaveState();
   const [formatError, setFormatError] = useState("");
   const [confirmReset, setConfirmReset] = useState(false);
-  const [resetNote, setResetNote] = useState("");
+  const [resetting, setResetting] = useState(false);
 
   function toggleFormat(format: TitleKind) {
     const next = profile.formats.includes(format)
@@ -44,10 +48,28 @@ export default function TasteSection({ profile }: { profile: Profile }) {
     genresSave.run(() => update({ neverShow: next }));
   }
 
-  function resetTaste() {
+  async function resetTaste() {
+    const previous = profile.tasteResetAt;
     setConfirmReset(false);
-    // TODO: actually reset learned taste once recommendations are built.
-    setResetNote("Resetting learned taste isn't available yet. Nothing was changed.");
+    setResetting(true);
+    try {
+      await setTasteReset("now");
+      showToast({
+        message: "Taste reset",
+        action: {
+          label: "Undo",
+          onClick: () => {
+            setTasteReset(previous)
+              .then(bumpLogVersion) // the dashboard reloads if they've gone there meanwhile
+              .catch((err) => showToast({ message: `Couldn't undo: ${errorMessage(err)}` }));
+          },
+        },
+      });
+    } catch (err) {
+      showToast({ message: `Couldn't reset your taste: ${errorMessage(err)}` });
+    } finally {
+      setResetting(false);
+    }
   }
 
   return (
@@ -105,21 +127,25 @@ export default function TasteSection({ profile }: { profile: Profile }) {
           Start fresh: AfterCredits forgets what it has learned from your history. Your watch log stays.
         </p>
         <div className="settings-card-footer">
-          <button type="button" className="btn btn-ghost btn-sm" onClick={() => setConfirmReset(true)}>
+          <button type="button" className="btn btn-ghost btn-sm" onClick={() => setConfirmReset(true)} disabled={resetting}>
             <RotateCcw size={16} /> Reset learned taste
           </button>
         </div>
-        {resetNote && <p className="form-notice" role="status">{resetNote}</p>}
+        {profile.tasteResetAt && (
+          <p className="muted small last-reset">
+            Last reset: {new Date(profile.tasteResetAt).toLocaleDateString(undefined, { dateStyle: "medium" })}
+          </p>
+        )}
       </div>
 
       <ConfirmDialog
         open={confirmReset}
-        title="Reset learned taste?"
-        confirmLabel="Reset"
-        onConfirm={resetTaste}
+        title="Reset your learned taste?"
+        confirmLabel="Reset taste"
+        onConfirm={() => void resetTaste()}
         onCancel={() => setConfirmReset(false)}
       >
-        Your recommendations will start from scratch. This can't be undone.
+        Your log stays in My log, but recommendations will start fresh from what you log next.
       </ConfirmDialog>
     </>
   );
