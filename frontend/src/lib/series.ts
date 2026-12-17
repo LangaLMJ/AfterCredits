@@ -72,7 +72,7 @@ function seriesIds(titleIds: string[]): string[] {
   return [...new Set(titleIds.filter((id) => isTmdbId(id) && id.startsWith("tv-")))];
 }
 
-async function accessToken(): Promise<string> {
+export async function accessToken(): Promise<string> {
   const { data } = await supabase.auth.getSession();
   const token = data.session?.access_token;
   if (!token) throw new Error("You're signed out.");
@@ -91,10 +91,10 @@ export async function readSeriesInfo(titleIds: string[]): Promise<Map<string, Se
 }
 
 /** Refreshes the series the user is watching and their watchlist (data older than 12 hours),
- * and creates new notifications. Says whether any series data changed. */
-export async function refreshFollowed(): Promise<{ seriesChanged: boolean; notifications: number }> {
-  const { refreshed, notifications } = await refreshSeries(await accessToken());
-  return { seriesChanged: seriesIds(refreshed).length > 0, notifications };
+ * and creates new notifications, as of `today` (the user's date). Says whether any data changed. */
+export async function refreshFollowed(today: string): Promise<{ changed: boolean; notifications: number }> {
+  const { refreshed, notifications } = await refreshSeries(await accessToken(), { today });
+  return { changed: refreshed.length > 0, notifications };
 }
 
 /** Fresh TMDB data for one series (the log panel calls this when it opens). */
@@ -278,9 +278,4 @@ export function newSinceCaughtUp(entry: LogEntry, info: SeriesInfo | undefined):
 /** "Fri 19 Dec" for a YYYY-MM-DD date. */
 export function formatAirDate(date: string): string {
   return new Date(`${date}T00:00:00`).toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" });
-}
-
-/** A series that hasn't premiered yet but has a date for its first episode. */
-export function airingSoonDate(info: SeriesInfo | undefined): string | null {
-  return info && info.lastAiredSeason == null && info.nextEpisodeDate ? info.nextEpisodeDate : null;
 }

@@ -1,25 +1,50 @@
 import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import { useNavigate } from "react-router-dom";
-import { ArrowRight, Search, X } from "lucide-react";
+import { ArrowRight, Building2, Clapperboard, Search, Tag, UserRound, X } from "lucide-react";
+import SearchChips from "./SearchChips";
 import TitleStatusBadge from "./TitleStatusBadge";
 import TrailerButton from "./TrailerButton";
 import LogTitleButton from "./LogTitleButton";
 import Poster from "./Poster";
 import WatchlistButton from "./WatchlistButton";
-import { isAbortError, searchTitles } from "../lib/api";
+import { isAbortError, smartSearch, type EntityKind, type SearchEntity, type SmartResults } from "../lib/api";
 import { ALL_FORMATS, errorMessage } from "../lib/db";
 import { useClickOutside } from "../lib/hooks";
 import { useProfile } from "../lib/profile-context";
+import { ENTITY_LABEL, entityPath, searchPath } from "../lib/search";
+import { titlePath } from "../lib/titles";
 import { KIND_LABEL, type Title, type TitleKind } from "../mock/titles";
 
-const MAX_RESULTS = 6;
+const MAX_TITLES = 6;
+const MAX_ENTITIES = 3; // per group
 const SEARCH_DELAY_MS = 300;
 
 interface Results {
-  query: string;
-  titles: Title[];
-  loading: boolean;
+  /** The request these belong to. */
+  key: string;
+  data: SmartResults | null;
   error: string;
+}
+
+/** One row the arrow keys can reach. */
+type Option = { title: Title } | { entity: SearchEntity };
+
+const ENTITY_ICON: Record<EntityKind, typeof Tag> = {
+  person: UserRound,
+  company: Building2,
+  collection: Clapperboard,
+  keyword: Tag,
+};
+
+function groupsOf(data: SmartResults | null): { label: string; options: Option[] }[] {
+  if (!data) return [];
+  const entities = (list: SearchEntity[]) => list.slice(0, MAX_ENTITIES).map((entity) => ({ entity }));
+  return [
+    { label: "Titles", options: data.titles.slice(0, MAX_TITLES).map((title) => ({ title })) },
+    { label: "People", options: entities(data.people) },
+    { label: "Studios and franchises", options: [...entities(data.companies), ...entities(data.collections)] },
+    { label: "Themes", options: entities(data.keywords) },
+  ].filter((group) => group.options.length > 0);
 }
 
 interface GlobalSearchProps {
@@ -30,35 +55,44 @@ interface GlobalSearchProps {
 
 export default function GlobalSearch({ variant = "inline", onClose }: GlobalSearchProps) {
   const navigate = useNavigate();
-  const { profile } = useProfile();
+  const { profile, loading: profileLoading } = useProfile();
   const formatsKey = (profile?.formats ?? ALL_FORMATS).join(",");
+  const neverShowKey = (profile?.neverShow ?? []).join(",");
 
   const [query, setQuery] = useState("");
+  /** Keys of the "Showing:" chips the user removed from this query. */
+  const [without, setWithout] = useState<string[]>([]);
   const [open, setOpen] = useState(variant === "overlay");
   const [active, setActive] = useState(-1);
-  const [results, setResults] = useState<Results>({ query: "", titles: [], loading: false, error: "" });
+  const [results, setResults] = useState<Results>({ key: "", data: null, error: "" });
   const rootRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const listId = useId();
   const trimmed = query.trim();
+  const withoutKey = without.join(",");
+  const requestKey = [trimmed, withoutKey, formatsKey, neverShowKey].join("|");
 
-  // Search after a short pause in typing, limited to the user's formats.
+  // Search after a short pause in typing, limited to what the user wants to see.
   useEffect(() => {
-    if (!trimmed) return;
+    if (!trimmed || profileLoading) return;
     const controller = new AbortController();
     const timer = setTimeout(() => {
-      setResults((r) => ({ ...r, loading: true, error: "" }));
-      searchTitles(trimmed, formatsKey.split(",") as TitleKind[], controller.signal)
-        .then((titles) => setResults({ query: trimmed, titles: titles.slice(0, MAX_RESULTS), loading: false, error: "" }))
+      smartSearch(
+        { q: trimmed, without: withoutKey.split(",").filter(Boolean) },
+        formatsKey.split(",") as TitleKind[],
+        neverShowKey.split(",").filter(Boolean),
+        controller.signal,
+      )
+        .then((data) => setResults({ key: requestKey, data, error: "" }))
         .catch((err) => {
-          if (!isAbortError(err)) setResults({ query: trimmed, titles: [], loading: false, error: errorMessage(err) });
+          if (!isAbortError(err)) setResults({ key: requestKey, data: null, error: errorMessage(err) });
         });
     }, SEARCH_DELAY_MS);
     return () => {
       clearTimeout(timer);
       controller.abort();
     };
-  }, [trimmed, formatsKey]);
+  }, [trimmed, withoutKey, formatsKey, neverShowKey, requestKey, profileLoading]);
 
   // Press "/" anywhere (outside a text field) to jump to search.
   useEffect(() => {
@@ -83,25 +117,34 @@ export default function GlobalSearch({ variant = "inline", onClose }: GlobalSear
 
   useClickOutside(rootRef, close, open && variant === "inline");
 
-  const titles = trimmed ? results.titles : [];
-  const seeAllIndex = titles.length; // the "See all results" row comes after the titles
+  const groups = trimmed ? groupsOf(results.data) : [];
+  const options = groups.flatMap((group) => group.options);
+  const seeAllIndex = options.length; // the "See all results" row comes last
   const showDropdown = open && trimmed.length > 0;
+
+  const optionId = (i: number) => `${listId}-option-${i}`;
+
+  // Keep the highlighted row in view when the list is longer than the screen.
+  function moveTo(index: number) {
+    setActive(index);
+    document.getElementById(optionId(index))?.scrollIntoView({ block: "nearest" });
+  }
 
   function reset() {
     setQuery("");
+    setWithout([]);
     close();
     inputRef.current?.blur();
   }
 
   function seeAll() {
     if (!trimmed) return;
-    navigate(`/search?q=${encodeURIComponent(trimmed)}`);
+    navigate(searchPath(trimmed, without));
     reset();
   }
 
-  function openTitle(title: Title) {
-    // TODO: open a title details page once it exists. Until then, show search results for it.
-    navigate(`/search?q=${encodeURIComponent(title.name)}`);
+  function openOption(option: Option) {
+    navigate("title" in option ? (titlePath(option.title.id) ?? searchPath(option.title.name)) : entityPath(option.entity));
     reset();
   }
 
@@ -109,13 +152,13 @@ export default function GlobalSearch({ variant = "inline", onClose }: GlobalSear
     if (e.key === "ArrowDown") {
       e.preventDefault();
       setOpen(true);
-      setActive((i) => Math.min(i + 1, seeAllIndex));
+      moveTo(Math.min(active + 1, seeAllIndex));
     } else if (e.key === "ArrowUp") {
       e.preventDefault();
-      setActive((i) => Math.max(i - 1, -1));
+      moveTo(Math.max(active - 1, -1));
     } else if (e.key === "Enter") {
       e.preventDefault();
-      if (active >= 0 && active < titles.length) openTitle(titles[active]);
+      if (active >= 0 && active < options.length) openOption(options[active]);
       else seeAll();
     } else if (e.key === "Escape") {
       e.preventDefault();
@@ -128,8 +171,55 @@ export default function GlobalSearch({ variant = "inline", onClose }: GlobalSear
     }
   }
 
-  const optionId = (i: number) => `${listId}-option-${i}`;
-  const waitingForResults = results.loading || results.query !== trimmed;
+  const waitingForResults = results.key !== requestKey;
+
+  function renderOption(option: Option, i: number) {
+    const rowProps = {
+      id: optionId(i),
+      role: "option",
+      "aria-selected": active === i,
+      className: `search-result${active === i ? " search-result-active" : ""}`,
+      onMouseEnter: () => setActive(i),
+      onClick: () => openOption(option),
+    };
+    if ("entity" in option) {
+      const { entity } = option;
+      const Icon = ENTITY_ICON[entity.kind];
+      return (
+        <div key={`${entity.kind}-${entity.id}`} {...rowProps}>
+          <span className={`entity-image entity-image-${entity.kind}`}>
+            {entity.imageUrl ? <img src={entity.imageUrl} alt="" loading="lazy" /> : <Icon size={18} />}
+          </span>
+          <div className="search-result-info">
+            <span className="search-result-name">{entity.name}</span>
+            <span className="search-result-meta">
+              <span>{ENTITY_LABEL[entity.kind]}</span>
+              {entity.detail && <span className="entity-detail">{entity.detail}</span>}
+            </span>
+          </div>
+        </div>
+      );
+    }
+    const { title } = option;
+    return (
+      <div key={title.id} {...rowProps}>
+        <Poster title={title} className="poster-thumb" />
+        <div className="search-result-info">
+          <span className="search-result-name">{title.name}</span>
+          <span className="search-result-meta">
+            <span className="type-badge type-badge-inline">{KIND_LABEL[title.kind]}</span>
+            {title.year && <span>{title.year}</span>}
+            <TitleStatusBadge titleId={title.id} />
+          </span>
+        </div>
+        <div className="search-result-actions">
+          <TrailerButton title={title} variant="compact" />
+          <LogTitleButton title={title} compact />
+          <WatchlistButton titleId={title.id} compact />
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className={`global-search global-search-${variant}`} ref={rootRef}>
@@ -139,7 +229,7 @@ export default function GlobalSearch({ variant = "inline", onClose }: GlobalSear
           ref={inputRef}
           type="search"
           role="combobox"
-          aria-label="Search movies, series and anime"
+          aria-label="Search titles, people, studios and themes"
           aria-expanded={showDropdown}
           aria-controls={listId}
           aria-autocomplete="list"
@@ -149,6 +239,7 @@ export default function GlobalSearch({ variant = "inline", onClose }: GlobalSear
           value={query}
           onChange={(e) => {
             setQuery(e.target.value);
+            setWithout([]);
             setActive(-1);
             setOpen(true);
           }}
@@ -165,34 +256,23 @@ export default function GlobalSearch({ variant = "inline", onClose }: GlobalSear
 
       {showDropdown && (
         <div className="search-dropdown">
-          <ul id={listId} role="listbox" aria-label="Search results" className="search-results">
-            {titles.map((title, i) => (
-              <li
-                key={title.id}
-                id={optionId(i)}
-                role="option"
-                aria-selected={active === i}
-                className={`search-result${active === i ? " search-result-active" : ""}`}
-                onMouseEnter={() => setActive(i)}
-                onClick={() => openTitle(title)}
-              >
-                <Poster title={title} className="poster-thumb" />
-                <div className="search-result-info">
-                  <span className="search-result-name">{title.name}</span>
-                  <span className="search-result-meta">
-                    <span className="type-badge type-badge-inline">{KIND_LABEL[title.kind]}</span>
-                    {title.year && <span>{title.year}</span>}
-                    <TitleStatusBadge titleId={title.id} />
-                  </span>
-                </div>
-                <div className="search-result-actions">
-                  <TrailerButton title={title} variant="compact" />
-                  <LogTitleButton title={title} compact />
-                  <WatchlistButton titleId={title.id} compact />
-                </div>
-              </li>
+          <SearchChips
+            chips={results.data?.interpretation ?? []}
+            disabled={waitingForResults}
+            onLeave={reset}
+            onRemove={(key) => {
+              setWithout((keys) => [...keys, key]);
+              setActive(-1);
+            }}
+          />
+          <div id={listId} role="listbox" aria-label="Search results" className="search-results">
+            {groups.map((group) => (
+              <div key={group.label} role="group" aria-label={group.label}>
+                <p className="search-group-label" aria-hidden="true">{group.label}</p>
+                {group.options.map((option) => renderOption(option, options.indexOf(option)))}
+              </div>
             ))}
-            <li
+            <div
               id={optionId(seeAllIndex)}
               role="option"
               aria-selected={active === seeAllIndex}
@@ -201,12 +281,12 @@ export default function GlobalSearch({ variant = "inline", onClose }: GlobalSear
               onClick={seeAll}
             >
               See all results for “{trimmed}” <ArrowRight size={15} />
-            </li>
-          </ul>
-          {waitingForResults && titles.length === 0 && <p className="search-status muted">Searching…</p>}
+            </div>
+          </div>
+          {waitingForResults && options.length === 0 && <p className="search-status muted">Searching…</p>}
           {!waitingForResults && results.error && <p className="search-status form-error">{results.error}</p>}
-          {!waitingForResults && !results.error && titles.length === 0 && (
-            <p className="search-status muted">No matches in your formats.</p>
+          {!waitingForResults && !results.error && options.length === 0 && (
+            <p className="search-status muted">No matches for what you watch.</p>
           )}
         </div>
       )}

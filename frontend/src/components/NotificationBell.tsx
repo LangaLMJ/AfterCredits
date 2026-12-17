@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useNavigate } from "react-router-dom";
 import { Bell, X } from "lucide-react";
 import Poster from "./Poster";
-import { getTitle } from "../lib/api";
 import { errorMessage } from "../lib/db";
 import { useClickOutside, useEscape } from "../lib/hooks";
-import { useLogPanel } from "../lib/log-panel-context";
 import { getNotifications, loadTitles, notificationMessage, timeAgo, type Notification } from "../lib/notifications";
 import { useNotifications } from "../lib/notifications-context";
+import { titlePath } from "../lib/titles";
 import { useToast } from "../lib/toast-context";
 import type { Title } from "../mock/titles";
 
@@ -34,7 +34,7 @@ async function loadPage(previous?: List): Promise<List> {
 
 export default function NotificationBell() {
   const { unread, version, markRead } = useNotifications();
-  const { openLogPanel } = useLogPanel();
+  const navigate = useNavigate();
   const { showToast } = useToast();
   const [open, setOpen] = useState(false);
   const [list, setList] = useState<List | null>(null);
@@ -96,14 +96,11 @@ export default function NotificationBell() {
     });
   }
 
-  async function openItem(n: Notification) {
+  function openItem(n: Notification) {
     if (!n.readAt) read(n);
     close();
-    try {
-      openLogPanel(list?.titles.get(n.titleId) ?? (await getTitle(n.titleId)));
-    } catch (err) {
-      showToast({ message: `Couldn't open that title: ${errorMessage(err)}` });
-    }
+    const path = titlePath(n.titleId);
+    if (path) navigate(path);
   }
 
   return (
@@ -143,7 +140,7 @@ export default function NotificationBell() {
                 const title = list.titles.get(n.titleId);
                 return (
                   <li key={n.id}>
-                    <button type="button" className="notification" onClick={() => void openItem(n)}>
+                    <button type="button" className="notification" onClick={() => openItem(n)}>
                       {title ? <Poster title={title} className="poster-thumb" /> : <span className="poster poster-thumb" />}
                       <span className="search-result-info">
                         <span className="search-result-name">{title?.name ?? "A title you follow"}</span>

@@ -26,7 +26,7 @@ MAX_EVENT_AGE = timedelta(days=30)
 PREMIERE = 1
 TITLE_COLUMNS = (
     "title_id,seasons,last_aired_season,last_aired_episode,last_aired_date,"
-    "next_episode_season,next_episode_number,next_episode_date,release_date"
+    "next_episode_season,next_episode_number,next_episode_date,release_date,release_date_precision,release_dates"
 )
 CONFLICT_COLUMNS = "user_id,type,title_id,season_number,episode_number"
 
@@ -156,9 +156,12 @@ def build(
     existing: list[Row],
     today: date,
     season_episodes: SeasonEpisodes,
+    country: str | None = None,
+    local_today: date | None = None,
 ) -> list[Row]:
     """The notifications to add. May include some the user already has: the database's
-    unique constraint drops those."""
+    unique constraint drops those. `today` is the UTC day; `local_today` is the user's own,
+    which decides when a watchlist title is out (as on the Watchlist page)."""
     on = {t: (prefs or {}).get(t, True) for t in TYPES}
     rows: list[Row] = []
     for entry in watching:
@@ -175,8 +178,8 @@ def build(
             rows.append(row)
     if on["watchlist_release"]:
         for item in watchlist:
-            release = _date(titles.get(item["title_id"], {}).get("release_date"))
-            if release and _happened(release, today) and release > _day(item["created_at"]):
+            release = series.release_day(titles.get(item["title_id"], {}), country)
+            if release and _happened(release, local_today or today) and release > _day(item["created_at"]):
                 rows.append(_row("watchlist_release", item["title_id"], release))
     return rows
 
@@ -190,15 +193,19 @@ def _season_episodes(title_id: str, season: int) -> dict[int, date]:
         return {}
 
 
-def generate(token: str, user_id: str, watching: list[Row], watchlist: list[Row]) -> int:
+def generate(
+    token: str, user_id: str, watching: list[Row], watchlist: list[Row], local_today: date | None = None
+) -> int:
     """Adds any new notifications for the user. Returns how many were added."""
     ids = list(dict.fromkeys(r["title_id"] for r in [*watching, *watchlist]))
     if not ids:
         return 0
     now = datetime.now(timezone.utc)
     me = f"eq.{user_id}"
-    profile = supabase_rest.select(token, "profiles", {"select": "notification_prefs", "id": me})
-    prefs = profile[0].get("notification_prefs") if profile else None
+    if local_today and abs(local_today - now.date()) > timedelta(days=1):
+        local_today = None  # no timezone is that far off: the device's clock is wrong
+    profiles = supabase_rest.select(token, "profiles", {"select": "notification_prefs,country", "id": me})
+    profile = profiles[0] if profiles else {}
     # Events are at most MAX_EVENT_AGE old (or a week ahead), so older rows can't matter.
     since = (now - MAX_EVENT_AGE - SEASON_NOTICE - timedelta(days=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
     existing = supabase_rest.select(
@@ -212,7 +219,17 @@ def generate(token: str, user_id: str, watching: list[Row], watchlist: list[Row]
         },
     )
     titles = {r["title_id"]: r for r in series.select_titles(token, ids, TITLE_COLUMNS)}
-    rows = build(watching, watchlist, titles, prefs, existing, now.date(), _season_episodes)
+    rows = build(
+        watching,
+        watchlist,
+        titles,
+        profile.get("notification_prefs"),
+        existing,
+        now.date(),
+        _season_episodes,
+        profile.get("country"),
+        local_today,
+    )
     return supabase_rest.insert_new(
         token, "notifications", [{"user_id": user_id, **r} for r in rows], on_conflict=CONFLICT_COLUMNS
     )

@@ -21,7 +21,8 @@ Movie, series and anime recommendations that learn your taste from what you actu
 | ✅ | Sign-in, onboarding and smart logging (watching, finished, dropped, watchlist) |
 | ✅ | Recommendations with a reason for every pick, plus feedback buttons |
 | 🚧 | Format balance, trailers, logged badges, caught-up tracking |
-| 🔜 | Smart search, where to watch, taste profile, password reset |
+| ✅ | Smart search ("80s action comedies", "movies with Brad Pitt") |
+| 🔜 | Where to watch, taste profile, password reset |
 
 ## Quick start
 

@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { Check, CheckCheck, Plus, RotateCcw, Sparkles } from "lucide-react";
+import ComingUpRow from "../components/ComingUpRow";
+import FormatChips from "../components/FormatChips";
 import Navbar from "../components/Navbar";
 import RecommendationCard, { RecommendationSkeleton } from "../components/RecommendationCard";
 import StartFreshCard from "../components/StartFreshCard";
@@ -37,7 +39,6 @@ const STALE_DAYS = 60;
 const SNOOZE_DAYS = 30;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const SNOOZE_KEY = "aftercredits.stillWatchingSnoozed";
-const FORMAT_CHIP: Record<TitleKind, string> = { movie: "Movies", series: "Series", anime: "Anime" };
 
 // TODO: there's no "paused" status yet, so Paused only hides the prompt on this device.
 function readSnoozes(): Record<string, number> {
@@ -64,7 +65,7 @@ interface Loaded {
 export default function Dashboard() {
   const { openLogPanel, logVersion, bumpLogVersion } = useLogPanel();
   const { showToast } = useToast();
-  const { seriesVersion } = useNotifications();
+  const { titlesVersion } = useNotifications();
   const [data, setData] = useState<Loaded | null>(null);
   const [loadError, setLoadError] = useState("");
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -73,7 +74,7 @@ export default function Dashboard() {
 
   // Loads on mount and quietly reloads whenever the log changes (saves, +1 ep, undo).
   // Series info comes from the cache here; NotificationsProvider refreshes it in the
-  // background and bumps seriesVersion if anything changed.
+  // background and bumps titlesVersion if anything changed.
   useEffect(() => {
     let cancelled = false;
     (async () => {
@@ -105,7 +106,7 @@ export default function Dashboard() {
     return () => {
       cancelled = true;
     };
-  }, [logVersion, seriesVersion]);
+  }, [logVersion, titlesVersion]);
 
   const formats = data?.formats ?? ALL_FORMATS;
   const log = data?.log ?? [];
@@ -243,19 +244,12 @@ export default function Dashboard() {
                 <Sparkles size={20} className="section-icon" /> For you
               </h2>
               {formats.length > 1 && (
-                <div className="filters rec-filters" role="group" aria-label="Show recommendations for">
-                  {[null, ...formats].map((value) => (
-                    <button
-                      key={value ?? "all"}
-                      type="button"
-                      className={`chip${recs.format === value ? " chip-active" : ""}`}
-                      aria-pressed={recs.format === value}
-                      onClick={() => recs.changeFormat(value)}
-                    >
-                      {value ? FORMAT_CHIP[value] : "All"}
-                    </button>
-                  ))}
-                </div>
+                <FormatChips
+                  formats={formats}
+                  value={recs.format}
+                  onChange={recs.changeFormat}
+                  label="Show recommendations for"
+                />
               )}
               {recs.error && !recs.items ? (
                 <div className="rec-error" role="alert">
@@ -428,6 +422,8 @@ export default function Dashboard() {
                 </div>
               </section>
             )}
+
+            <ComingUpRow formats={formats} />
           </>
         )}
       </main>

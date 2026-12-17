@@ -44,7 +44,6 @@ export default function TasteSection({ profile }: { profile: Profile }) {
     const next = profile.neverShow.includes(genre)
       ? profile.neverShow.filter((g) => g !== genre)
       : [...profile.neverShow, genre];
-    // TODO: hide never_show genres from recommendations and search results.
     genresSave.run(() => update({ neverShow: next }));
   }
 
@@ -100,7 +99,7 @@ export default function TasteSection({ profile }: { profile: Profile }) {
 
       <div className="settings-card">
         <h3 className="settings-card-title">Never show me</h3>
-        <p className="muted small">Genres you never want recommended.</p>
+        <p className="muted small">Genres you never want to see in recommendations or search.</p>
         <div className="toggle-list">
           {GENRES.map((genre) => {
             const on = profile.neverShow.includes(genre);

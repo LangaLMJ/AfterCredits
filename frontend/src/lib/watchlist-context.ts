@@ -1,6 +1,7 @@
 import { createContext, useContext } from "react";
 
 export interface WatchlistState {
+  /** Most recently added first. */
   ids: Set<string>;
   loading: boolean;
   /** Goes up each time an added title has been saved. */

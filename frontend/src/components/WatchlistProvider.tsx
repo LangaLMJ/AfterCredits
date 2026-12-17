@@ -28,12 +28,12 @@ export default function WatchlistProvider({ children }: { children: ReactNode })
   const change = useCallback((titleId: string, present: boolean) => {
     setLoaded((prev) => {
       if (!prev) return prev;
-      const ids = new Set(prev.ids);
-      if (present) ids.add(titleId);
-      else ids.delete(titleId);
-      return { ...prev, ids };
+      const others = [...prev.ids].filter((id) => id !== titleId);
+      return { ...prev, ids: new Set(present ? [titleId, ...others] : others) }; // newest first
     });
   }, []);
+
+  const idsRef = useRef<Set<string>>(new Set());
 
   // One write at a time, so an Undo tapped right after adding can't reach the database first.
   const queue = useRef<Promise<void>>(Promise.resolve());
@@ -60,11 +60,17 @@ export default function WatchlistProvider({ children }: { children: ReactNode })
 
   const remove = useCallback(
     async (titleId: string) => {
+      const before = [...idsRef.current];
       change(titleId, false);
       try {
         await enqueue(() => removeFromWatchlist(titleId));
       } catch (err) {
-        change(titleId, true);
+        // Put it back where it was, keeping anything added or removed meanwhile.
+        setLoaded((prev) => {
+          if (!prev) return prev;
+          const added = [...prev.ids].filter((id) => !before.includes(id));
+          return { ...prev, ids: new Set([...added, ...before.filter((id) => id === titleId || prev.ids.has(id))]) };
+        });
         throw err;
       }
     },
@@ -73,7 +79,6 @@ export default function WatchlistProvider({ children }: { children: ReactNode })
 
   // Logging a title as Watching, Finished or Dropped takes it off the watchlist.
   const { showToast } = useToast();
-  const idsRef = useRef<Set<string>>(new Set());
   useEffect(() => {
     idsRef.current = loaded?.ids ?? new Set();
   }, [loaded]);

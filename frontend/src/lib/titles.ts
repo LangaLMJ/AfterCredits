@@ -19,3 +19,8 @@ export function isSeriesTitle(title: Title): boolean {
   if (isTmdbId(title.id)) return title.id.startsWith("tv-");
   return title.kind !== "movie"; // mock titles
 }
+
+/** A title's page, or null for the mock catalogue, which has none. */
+export function titlePath(id: string): string | null {
+  return isTmdbId(id) ? `/title/${id.replace("-", "/")}` : null;
+}

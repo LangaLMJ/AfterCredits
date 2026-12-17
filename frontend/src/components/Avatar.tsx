@@ -8,10 +8,12 @@ interface AvatarProps {
   name?: string;
   url?: string | null;
   color?: string;
+  /** Replaces "…'s profile photo" for screen readers; "" when the name is next to it. */
+  alt?: string;
 }
 
 /** Profile photo, or the user's initial on their chosen colour. */
-export default function Avatar({ size = "md", name, url, color }: AvatarProps) {
+export default function Avatar({ size = "md", name, url, color, alt }: AvatarProps) {
   const { profile } = useProfile();
   const displayName = name ?? profile?.username ?? "";
   const photo = url !== undefined ? url : (profile?.avatarUrl ?? null);
@@ -25,13 +27,20 @@ export default function Avatar({ size = "md", name, url, color }: AvatarProps) {
       <img
         className={`avatar avatar-${size}`}
         src={photo}
-        alt={displayName ? `${displayName}'s profile photo` : "Profile photo"}
+        alt={alt ?? (displayName ? `${displayName}'s profile photo` : "Profile photo")}
+        loading="lazy"
         onError={() => setFailedUrl(photo)}
       />
     );
   }
   return (
-    <span className={`avatar avatar-${size}`} style={{ background }} role="img" aria-label={displayName || "Profile"}>
+    <span
+      className={`avatar avatar-${size}`}
+      style={{ background }}
+      role="img"
+      aria-label={alt ?? (displayName || "Profile")}
+      aria-hidden={alt === "" || undefined}
+    >
       {initial}
     </span>
   );

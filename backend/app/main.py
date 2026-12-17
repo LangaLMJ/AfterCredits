@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import os
+from datetime import date
 from pathlib import Path
 from typing import Literal
 
@@ -18,7 +19,7 @@ load_dotenv(Path(__file__).resolve().parent.parent / ".env")
 logging.basicConfig(level=logging.INFO, format="%(levelname)s:     %(name)s - %(message)s")
 log = logging.getLogger("app.main")
 
-from . import notifications, recommend, series, supabase_rest, timing, tmdb  # noqa: E402  (needs the env loaded first)
+from . import notifications, recommend, series, smart_search, supabase_rest, timing, tmdb  # noqa: E402  (needs the env loaded first)
 
 app = FastAPI(title="AfterCredits API")
 
@@ -43,6 +44,8 @@ class RefreshRequest(BaseModel):
     title_ids: list[str] | None = None
     # Refresh even if the data is less than 12 hours old.
     force: bool = False
+    # The user's own date, so a release is notified on the day it moves to "Ready to watch".
+    today: date | None = None
 
 
 class RefreshResult(BaseModel):
@@ -62,6 +65,11 @@ class Title(BaseModel):
     genres: list[str]
     original_language: str
     origin_country: list[str]
+    # A movie's release, or a series' first episode.
+    release_date: str | None = None
+    # TMDB's rating out of 10, to sort by.
+    vote_average: float | None = None
+    vote_count: int | None = None
     # Only filled in by the details endpoint for TV (series and anime shows).
     is_airing: bool | None = None
     series_status: str | None = None
@@ -74,6 +82,59 @@ class Title(BaseModel):
     last_aired_episode: int | None = None
     last_aired_date: str | None = None
     seasons: list[Season] | None = None
+
+
+class Named(BaseModel):
+    """A person, studio, franchise or keyword; the id works with /search/smart."""
+
+    id: int
+    name: str
+
+
+class CastMember(Named):
+    character: str | None
+    photo_url: str | None
+
+
+class FullTitle(Title):
+    overview: str | None
+    backdrop_url: str | None
+    release_date_precision: Literal["day", "year", "none"]
+    # Minutes; movies only.
+    runtime: int | None
+    cast: list[CastMember]
+    directors: list[Named]
+    creators: list[Named]
+    companies: list[Named]
+    collection: Named | None
+    keywords: list[Named]
+    recommendations: list[Title]
+
+
+class SearchChip(BaseModel):
+    # Send the key back in `without` to search without this part.
+    key: str
+    label: str
+
+
+class SearchEntity(BaseModel):
+    id: int
+    name: str
+    image_url: str | None
+    # A person's best-known titles (in a lookup: "Actor", "Director"...), or a company's country.
+    detail: str | None
+
+
+class SmartSearch(BaseModel):
+    interpretation: list[SearchChip]
+    titles: list[Title]
+    people: list[SearchEntity]
+    companies: list[SearchEntity]
+    collections: list[SearchEntity]
+    keywords: list[SearchEntity]
+    # Lookups only: who or what it is, and whether there are more titles than these.
+    entity: SearchEntity | None = None
+    capped: bool = False
 
 
 class Recommendation(BaseModel):
@@ -140,6 +201,36 @@ def search_titles(
     return tmdb.search(q.strip(), set(parse_formats(formats)))
 
 
+def split_list(value: str) -> set[str]:
+    return {v.strip() for v in value.split(",") if v.strip()}
+
+
+@app.get("/search/smart", response_model=SmartSearch)
+def smart(
+    q: str = Query("", max_length=100),
+    formats: str = "movie,series,anime",
+    never_show: str = Query("", description="Comma-separated genres to leave out."),
+    without: str = Query("", description="Comma-separated interpretation keys to ignore, e.g. genre:Horror."),
+    person: int | None = None,
+    company: int | None = None,
+    collection: int | None = None,
+    keyword: int | None = None,
+):
+    """Search in plain words, or list the titles of one person, studio, franchise or theme."""
+    chosen, hidden = parse_formats(formats), split_list(never_show)
+    lookups = {"person": person, "company": company, "collection": collection, "keyword": keyword}
+    with timing.track() as t:
+        try:
+            for kind, id_ in lookups.items():
+                if id_ is not None:
+                    return smart_search.lookup(kind, id_, chosen, hidden)
+            if not q.strip():
+                raise HTTPException(422, "Give a search (q), or a person, company, collection or keyword id.")
+            return smart_search.search(q, chosen, hidden, split_list(without))
+        finally:
+            log.info("smart search timing: %s", t.summary())
+
+
 @app.get("/titles/onboarding", response_model=list[Title])
 def onboarding_titles(
     formats: str = "movie,series,anime",
@@ -157,6 +248,16 @@ def title_trailer(
 ):
     """The best YouTube trailer for a title, or null if TMDB has none."""
     return tmdb.trailer(media_type, tmdb_id, season)
+
+
+@app.get("/titles/{media_type}/{tmdb_id}/full", response_model=FullTitle)
+def full_title(
+    media_type: Literal["movie", "tv"],
+    tmdb_id: int,
+    country: str | None = Query(None, pattern=r"^[A-Za-z]{2}$", description="Release date in this country, if known."),
+):
+    """Everything on a title's page: overview, cast, makers, studios, themes and similar titles."""
+    return tmdb.full_details(media_type, tmdb_id, country.upper() if country else None)
 
 
 @app.get("/titles/{media_type}/{tmdb_id}", response_model=Title)
@@ -190,7 +291,7 @@ def refresh_followed(body: RefreshRequest | None = None, authorization: str | No
             refreshed = series.refresh(token, ids, force=body.force)
             # Checked every time, not only for refreshed titles: a release date can pass
             # (or come within a week) while the cached data is still fresh.
-            created = notifications.generate(token, user_id, watching, watchlist)
+            created = notifications.generate(token, user_id, watching, watchlist, body.today)
             return {"checked": len(ids), "refreshed": refreshed, "notifications": created}
         finally:
             log.info("refresh-followed timing: %s", t.summary())

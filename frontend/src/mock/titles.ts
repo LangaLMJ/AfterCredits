@@ -5,6 +5,11 @@ export interface Title {
   name: string;
   kind: TitleKind;
   year: number | null;
+  /** YYYY-MM-DD, when known. */
+  releaseDate?: string;
+  /** TMDB's average out of 10 and how many voted. Only for sorting. */
+  rating?: number;
+  votes?: number;
   genres: string[];
   /** Real poster image (from TMDB), when there is one. */
   posterUrl?: string;
@@ -13,6 +18,7 @@ export interface Title {
 }
 
 export const KIND_LABEL: Record<TitleKind, string> = { movie: "Movie", series: "Series", anime: "Anime" };
+export const KIND_PLURAL: Record<TitleKind, string> = { movie: "Movies", series: "Series", anime: "Anime" };
 
 export type WatchStatus = "watching" | "finished" | "dropped";
 /** What the user thought of a title. There are no numeric ratings. */

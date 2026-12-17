@@ -16,9 +16,14 @@ export interface TitleState {
   onWatchlist: boolean;
 }
 
+/** The latest log entry of every logged title. */
+export function useTitleStates(): UserTitleStates {
+  return useContext(UserTitleStateContext);
+}
+
 /** The user's state for one title, from memory (no request per title). */
 export function useTitleState(titleId: string): TitleState {
-  const { entries } = useContext(UserTitleStateContext);
+  const { entries } = useTitleStates();
   const { ids } = useWatchlist();
   return { entry: entries.get(titleId) ?? null, onWatchlist: ids.has(titleId) };
 }

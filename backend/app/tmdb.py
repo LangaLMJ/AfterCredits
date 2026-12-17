@@ -22,6 +22,8 @@ from . import timing
 
 TMDB_API = "https://api.themoviedb.org/3"
 POSTER_BASE = "https://image.tmdb.org/t/p/w342"
+BACKDROP_BASE = "https://image.tmdb.org/t/p/w1280"
+PROFILE_BASE = "https://image.tmdb.org/t/p/w185"
 CACHE_TTL_SECONDS = 60 * 60
 REQUEST_TIMEOUT_SECONDS = 10
 
@@ -154,7 +156,10 @@ def normalise(raw: dict[str, Any], media: MediaType) -> dict[str, Any]:
         "genres": genres,
         "original_language": language,
         "origin_country": countries,
-        # Not part of the API's Title shape; used to filter out obscure candidates.
+        # The main date; details() and full_details() say more about it.
+        "release_date": date or None,
+        # For sorting by rating, and to filter out obscure candidates.
+        "vote_average": raw.get("vote_average") or 0,
         "vote_count": raw.get("vote_count") or 0,
     }
 
@@ -211,14 +216,106 @@ def _series_fields(raw: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def parse_release_date(value: str | None) -> tuple[str | None, str]:
+    """A TMDB date as (date, precision). Only a year: 31 December of it, "year"."""
+    value = value or ""
+    try:
+        return date.fromisoformat(value[:10]).isoformat(), "day"
+    except ValueError:
+        year = value[:4]
+        return (f"{year}-12-31", "year") if len(year) == 4 and year.isdigit() else (None, "none")
+
+
+# TMDB release types, best first. Theatrical (3) and digital (4) are when most people can watch;
+# then limited theatrical (2), physical (5) and TV (6). Premieres (1) are festivals and events.
+RELEASE_TYPES = ((3, 4), (2, 5, 6))
+
+
+def country_release_dates(results: list[dict[str, Any]]) -> dict[str, str]:
+    """Country → when a movie comes out there, from TMDB's release_dates."""
+    dates: dict[str, str] = {}
+    for country in results:
+        releases = [(r.get("type"), r["release_date"][:10]) for r in country["release_dates"] if r.get("release_date")]
+        for types in RELEASE_TYPES:
+            matching = [day for type_, day in releases if type_ in types]
+            if matching:
+                dates[country["iso_3166_1"]] = min(matching)
+                break
+    return dates
+
+
 def details(media: MediaType, tmdb_id: int) -> dict[str, Any]:
-    raw = _get(f"/{media}/{tmdb_id}", {"language": "en-US"})
+    extra = {"append_to_response": "release_dates"} if media == "movie" else {}
+    raw = _get(f"/{media}/{tmdb_id}", {"language": "en-US", **extra})
     title = normalise(raw, media)
     # When a movie is released, or a series first airs.
-    title["release_date"] = raw.get("release_date" if media == "movie" else "first_air_date") or None
+    title["release_date"], title["release_date_precision"] = parse_release_date(
+        raw.get("release_date" if media == "movie" else "first_air_date")
+    )
     if media == "tv":
         title.update(_series_fields(raw))
+    else:
+        title["release_dates"] = country_release_dates((raw.get("release_dates") or {}).get("results") or [])
     return title
+
+
+CAST_LIMIT = 10
+RECOMMENDATION_LIMIT = 12
+
+
+def full_details(media: MediaType, tmdb_id: int, country: str | None) -> dict[str, Any]:
+    """Everything the title page shows, from one TMDB call."""
+    # For series, plain `credits` only has the latest season's cast: no Steve Carell in The Office.
+    credits_key = "credits" if media == "movie" else "aggregate_credits"
+    extra = f"{credits_key},keywords,recommendations" + (",release_dates" if media == "movie" else "")
+    raw = _get(f"/{media}/{tmdb_id}", {"language": "en-US", "append_to_response": extra})
+
+    day, precision = parse_release_date(raw.get("release_date" if media == "movie" else "first_air_date"))
+    local = country_release_dates((raw.get("release_dates") or {}).get("results") or []).get(country or "")
+    # Same rule as releaseFor in releases.ts, except that a country's only date can be a much later
+    # re-release ("The Matrix", 2021): once that's past too, the original date says more.
+    if local and not (day and local <= date.today().isoformat() and int(local[:4]) - int(day[:4]) > 1):
+        day, precision = local, "day"
+
+    def character(member: dict[str, Any]) -> str | None:
+        roles = sorted(member.get("roles") or [], key=lambda r: -(r.get("episode_count") or 0))
+        return (member.get("character") or (roles[0].get("character") if roles else None)) or None
+
+    def named(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        return list({p["id"]: {"id": p["id"], "name": p["name"]} for p in items}.values())
+
+    credits = raw.get(credits_key) or {}
+    cast: dict[int, dict[str, Any]] = {}
+    for member in sorted(credits.get("cast") or [], key=lambda p: p.get("order", 999)):
+        cast.setdefault(member["id"], member)  # once each, with their biggest part
+    keywords = raw.get("keywords") or {}
+    collection = raw.get("belongs_to_collection")
+    related = [r for r in (raw.get("recommendations") or {}).get("results") or [] if r.get("media_type", media) in ("movie", "tv")]
+    return {
+        **normalise(raw, media),
+        "overview": raw.get("overview") or None,
+        "backdrop_url": f"{BACKDROP_BASE}{raw['backdrop_path']}" if raw.get("backdrop_path") else None,
+        "release_date": day,
+        "release_date_precision": precision,
+        "runtime": raw.get("runtime") or None,
+        "number_of_seasons": raw.get("number_of_seasons") or None,
+        "number_of_episodes": raw.get("number_of_episodes") or None,
+        "cast": [
+            {
+                "id": p["id"],
+                "name": p["name"],
+                "character": character(p),
+                "photo_url": f"{PROFILE_BASE}{p['profile_path']}" if p.get("profile_path") else None,
+            }
+            for p in list(cast.values())[:CAST_LIMIT]
+        ],
+        "directors": named([c for c in credits.get("crew") or [] if c.get("job") == "Director"]) if media == "movie" else [],
+        "creators": named(raw.get("created_by") or []),
+        "companies": named(raw.get("production_companies") or []),
+        "collection": {"id": collection["id"], "name": collection["name"]} if collection else None,
+        "keywords": named(keywords.get("keywords") or keywords.get("results") or []),
+        "recommendations": [normalise(r, r.get("media_type", media)) for r in related[:RECOMMENDATION_LIMIT]],
+    }
 
 
 def season_episodes(tmdb_id: int, season: int) -> dict[int, date]:

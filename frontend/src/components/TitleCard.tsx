@@ -1,9 +1,11 @@
 import type { ReactNode } from "react";
+import { Link } from "react-router-dom";
 import { Check, Pencil, Plus } from "lucide-react";
 import Poster from "./Poster";
 import TitleStatusBadge from "./TitleStatusBadge";
 import TrailerButton from "./TrailerButton";
 import { useLogPanel } from "../lib/log-panel-context";
+import { titlePath } from "../lib/titles";
 import { prefetchTrailer } from "../lib/trailers";
 import { useTitleState } from "../lib/user-title-state";
 import { KIND_LABEL, type Title } from "../mock/titles";
@@ -38,6 +40,7 @@ export default function TitleCard({
   const { openLogPanel } = useLogPanel();
   const { entry } = useTitleState(title.id);
   const logged = entry !== null;
+  const path = titlePath(title.id);
   const season = title.id.startsWith("tv-") ? entry?.seasonNumber : null;
   // Look the trailer up lazily, when someone shows interest in the card.
   const prefetch = trailer ? () => prefetchTrailer(title.id, season) : undefined;
@@ -45,7 +48,14 @@ export default function TitleCard({
   return (
     <article className="title-card" onMouseEnter={prefetch} onFocusCapture={prefetch}>
       <div className="title-card-poster">
-        <Poster title={title} />
+        {path ? (
+          // The name below is the same link, so keyboards and screen readers only need that one.
+          <Link to={path} tabIndex={-1} aria-hidden="true">
+            <Poster title={title} />
+          </Link>
+        ) : (
+          <Poster title={title} />
+        )}
         {(logged || badge) && (
           <div className="title-card-badge">
             {logged && (
@@ -81,7 +91,7 @@ export default function TitleCard({
         )}
       </div>
       <div className="title-card-body">
-        <h3 className="title-card-name">{title.name}</h3>
+        <h3 className="title-card-name">{path ? <Link to={path}>{title.name}</Link> : title.name}</h3>
         <p className="title-card-meta">
           {[KIND_LABEL[title.kind], title.year, title.genres.slice(0, 2).join(", ")].filter(Boolean).join(" · ")}
         </p>

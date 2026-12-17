@@ -1,3 +1,4 @@
+import type { Release } from "./releases";
 import type { Title, TitleKind } from "../mock/titles";
 
 /** Our FastAPI backend. It holds the TMDB token, so the browser never sees it. */
@@ -9,6 +10,9 @@ interface ApiTitle {
   type: TitleKind;
   name: string;
   year: number | null;
+  release_date?: string | null;
+  vote_average?: number | null;
+  vote_count?: number | null;
   poster_url: string | null;
   genres: string[];
   original_language: string;
@@ -48,10 +52,23 @@ function toTitle(t: ApiTitle): Title {
     name: t.name,
     kind: t.type,
     year: t.year,
+    releaseDate: t.release_date ?? undefined,
+    rating: t.vote_average ?? undefined,
+    votes: t.vote_count ?? undefined,
     genres: t.genres,
     posterUrl: t.poster_url ?? undefined,
     posterGradient: gradientFor(id),
   };
+}
+
+/** The API answered, but with an error. */
+export class ApiError extends Error {
+  readonly status: number;
+
+  constructor(message: string, status: number) {
+    super(message);
+    this.status = status;
+  }
 }
 
 async function request<T>(
@@ -75,7 +92,7 @@ async function request<T>(
   if (!res.ok) {
     const body = (await res.json().catch(() => null)) as { detail?: unknown } | null;
     const detail = typeof body?.detail === "string" ? body.detail : `HTTP ${res.status}`;
-    throw new Error(detail);
+    throw new ApiError(detail, res.status);
   }
   return (await res.json()) as T;
 }
@@ -83,6 +100,88 @@ async function request<T>(
 export async function searchTitles(query: string, formats: TitleKind[], signal?: AbortSignal): Promise<Title[]> {
   const params = new URLSearchParams({ q: query, formats: formats.join(",") });
   return (await request<ApiTitle[]>(`/titles/search?${params}`, signal)).map(toTitle);
+}
+
+export type EntityKind = "person" | "company" | "collection" | "keyword";
+
+/** A person, studio, franchise or theme. */
+export interface SearchEntity {
+  kind: EntityKind;
+  id: number;
+  name: string;
+  imageUrl: string | null;
+  /** A person's best-known titles (on their own page: "Actor", "Director"…), or a studio's country. */
+  detail: string | null;
+}
+
+/** One part of how a search was understood, e.g. "Horror". */
+export interface SearchChip {
+  key: string;
+  label: string;
+}
+
+export interface SmartResults {
+  interpretation: SearchChip[];
+  titles: Title[];
+  people: SearchEntity[];
+  companies: SearchEntity[];
+  collections: SearchEntity[];
+  keywords: SearchEntity[];
+  /** On the page of one person, studio, franchise or theme: who or what it is. */
+  entity: SearchEntity | null;
+  /** That page has more titles on TMDB than we load. */
+  capped: boolean;
+}
+
+/** Plain words (`without`: keys of removed chips), or everything for one entity. */
+export type SmartQuery = { q: string; without: string[] } | { kind: EntityKind; id: number };
+
+interface ApiEntity {
+  id: number;
+  name: string;
+  image_url: string | null;
+  detail: string | null;
+}
+
+interface ApiSmartResults {
+  interpretation: SearchChip[];
+  titles: ApiTitle[];
+  people: ApiEntity[];
+  companies: ApiEntity[];
+  collections: ApiEntity[];
+  keywords: ApiEntity[];
+  entity?: ApiEntity | null;
+  capped?: boolean;
+}
+
+/** Search in plain words: "80s action comedies", "movies with Brad Pitt". */
+export async function smartSearch(
+  query: SmartQuery,
+  formats: TitleKind[],
+  neverShow: string[],
+  signal?: AbortSignal,
+): Promise<SmartResults> {
+  const params = new URLSearchParams({ formats: formats.join(",") });
+  if (neverShow.length > 0) params.set("never_show", neverShow.join(","));
+  if ("kind" in query) {
+    params.set(query.kind, String(query.id));
+  } else {
+    params.set("q", query.q);
+    if (query.without.length > 0) params.set("without", query.without.join(","));
+  }
+  const raw = await request<ApiSmartResults>(`/search/smart?${params}`, signal);
+  const entities = (kind: EntityKind, list: ApiEntity[]): SearchEntity[] =>
+    list.map((e) => ({ kind, id: e.id, name: e.name, imageUrl: e.image_url, detail: e.detail }));
+  return {
+    interpretation: raw.interpretation,
+    titles: raw.titles.map(toTitle),
+    people: entities("person", raw.people),
+    companies: entities("company", raw.companies),
+    collections: entities("collection", raw.collections),
+    keywords: entities("keyword", raw.keywords),
+    entity: "kind" in query && raw.entity ? entities(query.kind, [raw.entity])[0] : null,
+    capped: raw.capped ?? false,
+  };
 }
 
 export async function getOnboardingTitles(
@@ -100,11 +199,11 @@ export async function getOnboardingTitles(
  * notifications. Only data older than 12 hours is refreshed unless `force`. */
 export async function refreshSeries(
   accessToken: string,
-  options: { titleIds?: string[]; force?: boolean } = {},
+  options: { titleIds?: string[]; force?: boolean; today?: string } = {},
 ): Promise<{ checked: number; refreshed: string[]; notifications: number }> {
   return request(`/titles/refresh-followed`, undefined, { Authorization: `Bearer ${accessToken}` }, {
     method: "POST",
-    body: { title_ids: options.titleIds ?? null, force: options.force ?? false },
+    body: { title_ids: options.titleIds ?? null, force: options.force ?? false, today: options.today ?? null },
   });
 }
 
@@ -113,6 +212,78 @@ export async function getTitle(id: string): Promise<Title> {
   const match = TMDB_ID.exec(id);
   if (!match) throw new Error(`Not a TMDB title id: ${id}`);
   return toTitle(await request<ApiTitle>(`/titles/${match[1]}/${match[2]}`));
+}
+
+/** A person, studio, franchise or theme, linking to its /search page. */
+export interface Named {
+  id: number;
+  name: string;
+}
+
+export interface CastMember extends Named {
+  character: string | null;
+  photoUrl: string | null;
+}
+
+/** Everything on a title's page. */
+export interface TitleDetails {
+  title: Title;
+  overview: string | null;
+  backdropUrl: string | null;
+  /** In the user's country, if TMDB knows it. */
+  release: Release;
+  /** Minutes; movies only. */
+  runtime: number | null;
+  seasons: number | null;
+  episodes: number | null;
+  cast: CastMember[];
+  directors: Named[];
+  creators: Named[];
+  companies: Named[];
+  collection: Named | null;
+  keywords: Named[];
+  recommendations: Title[];
+}
+
+interface ApiTitleDetails extends ApiTitle {
+  overview: string | null;
+  backdrop_url: string | null;
+  release_date: string | null;
+  release_date_precision: Release["precision"];
+  runtime: number | null;
+  number_of_seasons: number | null;
+  number_of_episodes: number | null;
+  cast: (Named & { character: string | null; photo_url: string | null })[];
+  directors: Named[];
+  creators: Named[];
+  companies: Named[];
+  collection: Named | null;
+  keywords: Named[];
+  recommendations: ApiTitle[];
+}
+
+/** Everything for a title's page. Fails with an ApiError (404) if TMDB has no such title. */
+export async function getTitleDetails(id: string, country: string, signal?: AbortSignal): Promise<TitleDetails> {
+  const match = TMDB_ID.exec(id);
+  if (!match) throw new ApiError("Title not found.", 404);
+  const query = country ? `?country=${country}` : "";
+  const raw = await request<ApiTitleDetails>(`/titles/${match[1]}/${match[2]}/full${query}`, signal);
+  return {
+    title: toTitle(raw),
+    overview: raw.overview,
+    backdropUrl: raw.backdrop_url,
+    release: { date: raw.release_date, precision: raw.release_date_precision },
+    runtime: raw.runtime,
+    seasons: raw.number_of_seasons,
+    episodes: raw.number_of_episodes,
+    cast: raw.cast.map((c) => ({ id: c.id, name: c.name, character: c.character, photoUrl: c.photo_url })),
+    directors: raw.directors,
+    creators: raw.creators,
+    companies: raw.companies,
+    collection: raw.collection,
+    keywords: raw.keywords,
+    recommendations: raw.recommendations.map(toTitle),
+  };
 }
 
 export interface Recommendation {

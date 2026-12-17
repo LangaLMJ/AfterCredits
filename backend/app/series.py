@@ -9,7 +9,7 @@ from __future__ import annotations
 import logging
 import re
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
 from . import supabase_rest, timing, tmdb
@@ -46,6 +46,7 @@ def _row(title_id: str, details: dict[str, Any], now: str) -> dict[str, Any]:
         "last_aired_date": details.get("last_aired_date"),
         "seasons": details.get("seasons") or [],
         "release_date": details.get("release_date"),
+        "release_date_precision": details.get("release_date_precision"),
         "refreshed_at": now,
         "tmdb_refreshed_at": now,
     }
@@ -55,9 +56,19 @@ def _movie_row(title_id: str, details: dict[str, Any], now: str) -> dict[str, An
     return {
         "title_id": title_id,
         "release_date": details.get("release_date"),
+        "release_date_precision": details.get("release_date_precision"),
+        "release_dates": details.get("release_dates") or {},
         "refreshed_at": now,
         "tmdb_refreshed_at": now,
     }
+
+
+def release_day(title: dict[str, Any], country: str | None) -> date | None:
+    """The exact day a title comes out in the user's country (same rule as releaseFor in
+    releases.ts). None if only the year is known, or nothing."""
+    local = (title.get("release_dates") or {}).get(country)
+    value = local or (title.get("release_date") if title.get("release_date_precision") == "day" else None)
+    return date.fromisoformat(value) if value else None
 
 
 def select_titles(token: str, ids: list[str], columns: str) -> list[dict[str, Any]]:
@@ -79,8 +90,13 @@ def refresh(token: str, title_ids: list[str], force: bool = False) -> list[str]:
     if force:
         stale = ids
     else:
-        rows = select_titles(token, ids, "title_id,tmdb_refreshed_at")
-        fresh_at = {r["title_id"]: parse_time(r["tmdb_refreshed_at"]) for r in rows if r.get("tmdb_refreshed_at")}
+        rows = select_titles(token, ids, "title_id,tmdb_refreshed_at,release_date_precision")
+        fresh_at = {
+            r["title_id"]: parse_time(r["tmdb_refreshed_at"])
+            for r in rows
+            # No precision: saved before release dates were looked up.
+            if r.get("tmdb_refreshed_at") and r.get("release_date_precision")
+        }
         now_dt = datetime.now(timezone.utc)
         stale = [t for t in ids if t not in fresh_at or now_dt - fresh_at[t] > MAX_AGE]
         # Never fetched first, then the oldest, so a long watchlist gets through them all.

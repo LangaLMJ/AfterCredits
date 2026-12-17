@@ -1,10 +1,11 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, NavLink } from "react-router-dom";
 import { Search } from "lucide-react";
 import AvatarMenu from "./AvatarMenu";
 import GlobalSearch from "./GlobalSearch";
 import NotificationBell from "./NotificationBell";
 import { useAuth } from "../lib/auth-context";
+import { onOpenSearch } from "../lib/search-bar";
 
 interface NavbarProps {
   variant: "public" | "app";
@@ -19,6 +20,18 @@ const APP_LINKS = [
 export default function Navbar({ variant }: NavbarProps) {
   const { session } = useAuth();
   const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
+  const searchRef = useRef<HTMLDivElement>(null);
+
+  useEffect(
+    () =>
+      onOpenSearch(() => {
+        const input = searchRef.current?.querySelector("input");
+        // On mobile the inline search is hidden; the overlay replaces it.
+        if (input?.checkVisibility()) input.focus();
+        else setMobileSearchOpen(true);
+      }),
+    [],
+  );
 
   return (
     <header className="navbar">
@@ -36,7 +49,7 @@ export default function Navbar({ variant }: NavbarProps) {
                 </NavLink>
               ))}
             </nav>
-            <div className="navbar-search">
+            <div className="navbar-search" ref={searchRef}>
               <GlobalSearch />
             </div>
             <div className="navbar-links">

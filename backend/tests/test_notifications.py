@@ -45,7 +45,7 @@ def episode_row(last, aired=-1):
     return {"type": "new_episode", "title_id": "tv-1", "season_number": last[0], "episode_number": last[1], "event_date": str(day(aired))}
 
 
-def build(watching=(), watchlist=(), titles=(), prefs=None, existing=(), today=TODAY, episodes=None):
+def build(watching=(), watchlist=(), titles=(), prefs=None, existing=(), today=TODAY, episodes=None, **extra):
     """`episodes`: {season: {episode: air date offset}}."""
     return notifications.build(
         list(watching),
@@ -55,6 +55,7 @@ def build(watching=(), watchlist=(), titles=(), prefs=None, existing=(), today=T
         list(existing),
         today,
         lambda _, season: {n: day(d) for n, d in (episodes or {}).get(season, {}).items()},
+        **extra,
     )
 
 
@@ -167,9 +168,41 @@ def test_a_season_released_at_once_is_one_notification():
     ],
 )
 def test_watchlist_release(title_id, added, released, expected):
-    title = {"title_id": title_id, "release_date": None if released is None else str(day(released))}
+    title = {"title_id": title_id, "release_date": None if released is None else str(day(released)), "release_date_precision": "day"}
     rows = build(watchlist=[{"title_id": title_id, "created_at": stamp(added)}], titles=[title])
     assert brief(rows) == ([("watchlist_release", None, None, 1)] if expected else [])
+
+
+def movie(main, precision="day", **countries):
+    return {
+        "title_id": "movie-1",
+        "release_date": str(day(main)),
+        "release_date_precision": precision,
+        "release_dates": {country: str(day(offset)) for country, offset in countries.items()},
+    }
+
+
+def released(title, **extra):
+    return [r["event_date"] for r in build(watchlist=[{"title_id": "movie-1", "created_at": stamp(-10)}], titles=[title], **extra)]
+
+
+def test_watchlist_release_uses_the_users_country():
+    title = movie(-3, ZA=5, US=-1)
+    assert released(title, country="ZA") == []  # out elsewhere, not here yet
+    assert released(title, country="ZA", today=day(5)) == [str(day(5))]
+    assert released(title, country="US") == [str(day(-1))]
+    assert released(title, country="FR") == [str(day(-3))]  # no date for France: the main one
+    assert released(title) == [str(day(-3))]
+
+
+def test_watchlist_release_on_the_users_own_day():
+    assert released(movie(1)) == []
+    assert released(movie(1), local_today=day(1)) == [str(day(1))]  # already tomorrow where they are
+    assert released(movie(0), local_today=day(-1)) == []
+
+
+def test_a_year_is_not_a_release_day():
+    assert released(movie(0, precision="year")) == []
 
 
 # --- Preferences ----------------------------------------------------------------
@@ -179,7 +212,7 @@ def test_preferences(off):
     rows = build(
         [entry()],
         [{"title_id": "movie-1", "created_at": stamp(-10)}],
-        [show(seasons=[(2, 5)]), {"title_id": "movie-1", "release_date": str(day(-1))}],
+        [show(seasons=[(2, 5)]), {"title_id": "movie-1", "release_date": str(day(-1)), "release_date_precision": "day"}],
         prefs,
     )
     assert {r["type"] for r in rows} == set(notifications.TYPES) - {off}
@@ -243,7 +276,7 @@ def api(monkeypatch):
             raise tmdb.TmdbError("TMDB returned HTTP 500.")
         yesterday = ago(1)[:10]
         aired = {"last_aired_season": 1, "last_aired_episode": 6, "last_aired_date": yesterday} if media == "tv" else {}
-        return {"release_date": yesterday, **aired}
+        return {"release_date": yesterday, "release_date_precision": "day", **aired}
 
     for name in ("select", "upsert", "insert_new"):
         monkeypatch.setattr(supabase_rest, name, getattr(db, name))
