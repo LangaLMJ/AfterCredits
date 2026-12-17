@@ -3,6 +3,7 @@ import { Link, NavLink } from "react-router-dom";
 import { Search } from "lucide-react";
 import AvatarMenu from "./AvatarMenu";
 import GlobalSearch from "./GlobalSearch";
+import NotificationBell from "./NotificationBell";
 import { useAuth } from "../lib/auth-context";
 
 interface NavbarProps {
@@ -47,6 +48,7 @@ export default function Navbar({ variant }: NavbarProps) {
               >
                 <Search size={20} />
               </button>
+              <NotificationBell />
               <AvatarMenu />
             </div>
           </>

@@ -1,6 +1,7 @@
 import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 import AuthProvider from "./components/AuthProvider";
 import LogPanelProvider from "./components/LogPanelProvider";
+import NotificationsProvider from "./components/NotificationsProvider";
 import ProfileProvider from "./components/ProfileProvider";
 import ToastProvider from "./components/ToastProvider";
 import UserTitleStateProvider from "./components/UserTitleStateProvider";
@@ -28,6 +29,7 @@ export default function App() {
       <WatchlistProvider>
       <UserTitleStateProvider>
       <LogPanelProvider>
+      <NotificationsProvider>
       <BrowserRouter>
         <Routes>
           <Route path="/" element={<Landing />} />
@@ -43,6 +45,7 @@ export default function App() {
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </BrowserRouter>
+      </NotificationsProvider>
       </LogPanelProvider>
       </UserTitleStateProvider>
       </WatchlistProvider>

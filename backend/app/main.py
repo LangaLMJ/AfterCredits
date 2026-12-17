@@ -18,7 +18,7 @@ load_dotenv(Path(__file__).resolve().parent.parent / ".env")
 logging.basicConfig(level=logging.INFO, format="%(levelname)s:     %(name)s - %(message)s")
 log = logging.getLogger("app.main")
 
-from . import recommend, series, supabase_rest, timing, tmdb  # noqa: E402  (needs the env loaded first)
+from . import notifications, recommend, series, supabase_rest, timing, tmdb  # noqa: E402  (needs the env loaded first)
 
 app = FastAPI(title="AfterCredits API")
 
@@ -38,8 +38,8 @@ class Season(BaseModel):
 
 
 class RefreshRequest(BaseModel):
-    # Specific series to refresh (e.g. the watchlist, or the title open in the log panel).
-    # Leave out to refresh the user's followed series (status watching).
+    # Specific titles to refresh (e.g. the one open in the log panel). Leave out to refresh
+    # the series the user is watching plus their watchlist, and create notifications.
     title_ids: list[str] | None = None
     # Refresh even if the data is less than 12 hours old.
     force: bool = False
@@ -48,6 +48,8 @@ class RefreshRequest(BaseModel):
 class RefreshResult(BaseModel):
     checked: int
     refreshed: list[str]
+    # How many new notifications were created.
+    notifications: int = 0
 
 
 class Title(BaseModel):
@@ -171,15 +173,25 @@ def bearer_token(authorization: str | None) -> str:
 
 @app.post("/titles/refresh-followed", response_model=RefreshResult)
 def refresh_followed(body: RefreshRequest | None = None, authorization: str | None = Header(None)):
-    """Refreshes TMDB episode data (older than 12 hours) for the signed-in user's
-    series/anime they're watching, or for the given title_ids."""
+    """Refreshes TMDB data (older than 12 hours) for the series/anime the signed-in user is
+    watching and their watchlist, then creates any new notifications. With title_ids, only
+    refreshes those."""
     token = bearer_token(authorization)
     with timing.track() as t:
         try:
             user_id = supabase_rest.verify_token(token)
             body = body or RefreshRequest()
-            ids = body.title_ids if body.title_ids is not None else series.followed_series(token, user_id)
-            return {"checked": len(ids), "refreshed": series.refresh(token, ids, force=body.force)}
+            if body.title_ids is not None:
+                ids = body.title_ids
+                return {"checked": len(ids), "refreshed": series.refresh(token, ids, force=body.force)}
+            watching = series.watching_entries(token, user_id)
+            watchlist = series.watchlist(token, user_id)
+            ids = list(dict.fromkeys(r["title_id"] for r in [*watching, *watchlist]))
+            refreshed = series.refresh(token, ids, force=body.force)
+            # Checked every time, not only for refreshed titles: a release date can pass
+            # (or come within a week) while the cached data is still fresh.
+            created = notifications.generate(token, user_id, watching, watchlist)
+            return {"checked": len(ids), "refreshed": refreshed, "notifications": created}
         finally:
             log.info("refresh-followed timing: %s", t.summary())
 

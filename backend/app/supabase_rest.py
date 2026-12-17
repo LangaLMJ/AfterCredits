@@ -128,6 +128,25 @@ def upsert(token: str, table: str, rows: list[dict[str, Any]], on_conflict: str)
         raise SupabaseError(_error_text(resp))
 
 
+def insert_new(token: str, table: str, rows: list[dict[str, Any]], on_conflict: str) -> int:
+    """Inserts rows, skipping any that already exist ("on conflict do nothing").
+    Returns how many were added."""
+    if not rows:
+        return 0
+    headers = {**_headers(token), "Prefer": "resolution=ignore-duplicates,return=representation"}
+    resp = _send(
+        "POST",
+        f"/rest/v1/{table}",
+        f"insert {table} ({len(rows)} rows)",
+        params={"on_conflict": on_conflict, "select": "id"},
+        json=rows,
+        headers=headers,
+    )
+    if not resp.ok:
+        raise SupabaseError(_error_text(resp))
+    return len(resp.json())
+
+
 def _error_text(resp: requests.Response) -> str:
     try:
         body = resp.json()

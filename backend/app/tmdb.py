@@ -10,6 +10,7 @@ import os
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+from datetime import date
 from itertools import zip_longest
 from typing import Any, Literal
 from urllib.parse import urlencode
@@ -191,7 +192,7 @@ def _series_fields(raw: dict[str, Any]) -> dict[str, Any]:
     next_ep = raw.get("next_episode_to_air") or {}
     last_ep = raw.get("last_episode_to_air") or {}
     seasons = [
-        {"season_number": s["season_number"], "episode_count": s["episode_count"]}
+        {"season_number": s["season_number"], "episode_count": s["episode_count"], "air_date": s.get("air_date") or None}
         for s in raw.get("seasons") or []
         if s.get("season_number", 0) > 0 and (s.get("episode_count") or 0) > 0  # skip specials / empty seasons
     ]
@@ -213,9 +214,19 @@ def _series_fields(raw: dict[str, Any]) -> dict[str, Any]:
 def details(media: MediaType, tmdb_id: int) -> dict[str, Any]:
     raw = _get(f"/{media}/{tmdb_id}", {"language": "en-US"})
     title = normalise(raw, media)
+    # When a movie is released, or a series first airs.
+    title["release_date"] = raw.get("release_date" if media == "movie" else "first_air_date") or None
     if media == "tv":
         title.update(_series_fields(raw))
     return title
+
+
+def season_episodes(tmdb_id: int, season: int) -> dict[int, date]:
+    """Episode number → air date for one season (episodes without a date are left out)."""
+    raw = _get(f"/tv/{tmdb_id}/season/{season}", {"language": "en-US"})
+    return {
+        e["episode_number"]: date.fromisoformat(e["air_date"]) for e in raw.get("episodes") or [] if e.get("air_date")
+    }
 
 
 def _discover(media: MediaType, region: str | None, **params: Any) -> list[dict[str, Any]]:

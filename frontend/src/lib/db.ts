@@ -1,5 +1,6 @@
 import { emitLogChange } from "./log-events";
 import { supabase } from "./supabase";
+import type { NotificationPrefs } from "./notifications";
 import type { OnboardingOpinion, TitleKind } from "../mock/titles";
 
 export interface Profile {
@@ -14,10 +15,11 @@ export interface Profile {
   neverShow: string[];
   /** Recommendations only learn from what happened since then. null = never reset. */
   tasteResetAt: string | null;
+  notificationPrefs: NotificationPrefs;
 }
 
 export type ProfileUpdate = Partial<
-  Pick<Profile, "username" | "formats" | "country" | "avatarUrl" | "avatarColor" | "neverShow">
+  Pick<Profile, "username" | "formats" | "country" | "avatarUrl" | "avatarColor" | "neverShow" | "notificationPrefs">
 >;
 
 /** Fewest titles to pick during onboarding, or after a taste reset. */
@@ -34,6 +36,7 @@ interface ProfileRow {
   avatar_color: string;
   never_show: string[];
   taste_reset_at: string | null;
+  notification_prefs: Partial<NotificationPrefs> | null;
 }
 
 export async function currentUserId(): Promise<string> {
@@ -47,7 +50,7 @@ export async function getProfile(): Promise<Profile> {
   const userId = await currentUserId();
   const { data, error } = await supabase
     .from("profiles")
-    .select("username, formats, country, onboarded, avatar_url, avatar_color, never_show, taste_reset_at")
+    .select("username, formats, country, onboarded, avatar_url, avatar_color, never_show, taste_reset_at, notification_prefs")
     .eq("id", userId)
     .single<ProfileRow>();
   if (error) throw error;
@@ -61,6 +64,8 @@ export async function getProfile(): Promise<Profile> {
     avatarColor: data.avatar_color,
     neverShow: data.never_show ?? [],
     tasteResetAt: data.taste_reset_at,
+    // A missing type counts as on, as in the backend.
+    notificationPrefs: { new_episode: true, new_season: true, watchlist_release: true, ...data.notification_prefs },
   };
 }
 
@@ -87,6 +92,7 @@ export async function updateProfile(update: ProfileUpdate): Promise<void> {
   if (update.avatarUrl !== undefined) row.avatar_url = update.avatarUrl;
   if (update.avatarColor !== undefined) row.avatar_color = update.avatarColor;
   if (update.neverShow !== undefined) row.never_show = update.neverShow;
+  if (update.notificationPrefs !== undefined) row.notification_prefs = update.notificationPrefs;
   const { error } = await supabase.from("profiles").update(row).eq("id", userId);
   if (error) throw error;
 }

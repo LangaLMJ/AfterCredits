@@ -96,12 +96,12 @@ export async function getOnboardingTitles(
 }
 
 /** Asks the backend to refresh TMDB episode data in the `titles` cache (as this user).
- * No ids = the user's series they're watching. Only data older than 12 hours is
- * refreshed unless `force`. */
+ * No ids = the series they're watching and their watchlist, which also creates any new
+ * notifications. Only data older than 12 hours is refreshed unless `force`. */
 export async function refreshSeries(
   accessToken: string,
   options: { titleIds?: string[]; force?: boolean } = {},
-): Promise<{ checked: number; refreshed: string[] }> {
+): Promise<{ checked: number; refreshed: string[]; notifications: number }> {
   return request(`/titles/refresh-followed`, undefined, { Authorization: `Bearer ${accessToken}` }, {
     method: "POST",
     body: { title_ids: options.titleIds ?? null, force: options.force ?? false },

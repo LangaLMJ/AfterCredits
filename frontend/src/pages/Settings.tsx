@@ -1,7 +1,8 @@
 import { Navigate, NavLink, useParams } from "react-router-dom";
-import { MapPin, ShieldCheck, Sparkles, User } from "lucide-react";
+import { Bell, MapPin, ShieldCheck, Sparkles, User } from "lucide-react";
 import Navbar from "../components/Navbar";
 import AccountSection from "../components/settings/AccountSection";
+import NotificationsSection from "../components/settings/NotificationsSection";
 import PrivacySection from "../components/settings/PrivacySection";
 import RegionSection from "../components/settings/RegionSection";
 import TasteSection from "../components/settings/TasteSection";
@@ -11,6 +12,7 @@ const SECTIONS = [
   { id: "account", label: "Account", icon: User },
   { id: "taste", label: "Taste and formats", icon: Sparkles },
   { id: "region", label: "Streaming and region", icon: MapPin },
+  { id: "notifications", label: "Notifications", icon: Bell },
   { id: "privacy", label: "Privacy and data", icon: ShieldCheck },
 ] as const;
 
@@ -68,6 +70,8 @@ function SectionContent({ id }: { id: SectionId }) {
       return <TasteSection profile={profile} />;
     case "region":
       return <RegionSection profile={profile} />;
+    case "notifications":
+      return <NotificationsSection profile={profile} />;
     case "privacy":
       return <PrivacySection />;
   }

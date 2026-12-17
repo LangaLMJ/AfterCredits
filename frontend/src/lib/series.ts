@@ -90,10 +90,11 @@ export async function readSeriesInfo(titleIds: string[]): Promise<Map<string, Se
   return map;
 }
 
-/** Refreshes the user's followed series (status watching) if older than 12 hours.
- * Returns the ids that changed. */
-export async function refreshFollowedSeries(): Promise<string[]> {
-  return (await refreshSeries(await accessToken())).refreshed;
+/** Refreshes the series the user is watching and their watchlist (data older than 12 hours),
+ * and creates new notifications. Says whether any series data changed. */
+export async function refreshFollowed(): Promise<{ seriesChanged: boolean; notifications: number }> {
+  const { refreshed, notifications } = await refreshSeries(await accessToken());
+  return { seriesChanged: seriesIds(refreshed).length > 0, notifications };
 }
 
 /** Fresh TMDB data for one series (the log panel calls this when it opens). */

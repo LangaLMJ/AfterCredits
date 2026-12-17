@@ -9,6 +9,7 @@ import TmdbAttribution from "../components/TmdbAttribution";
 import { ALL_FORMATS, MIN_PICKS, errorMessage, getProfile } from "../lib/db";
 import { countLoggedSince, deleteLogEntry, getWatchLog, insertLogEntry, type WatchEntry } from "../lib/log";
 import { useLogPanel } from "../lib/log-panel-context";
+import { useNotifications } from "../lib/notifications-context";
 import { dismissPrompt, getDismissedPrompts } from "../lib/prompts";
 import {
   exactEpisode,
@@ -20,7 +21,6 @@ import {
   progressFraction,
   progressLabel,
   readSeriesInfo,
-  refreshFollowedSeries,
   seasonStillAiring,
   type SeriesInfo,
 } from "../lib/series";
@@ -64,17 +64,16 @@ interface Loaded {
 export default function Dashboard() {
   const { openLogPanel, logVersion, bumpLogVersion } = useLogPanel();
   const { showToast } = useToast();
+  const { seriesVersion } = useNotifications();
   const [data, setData] = useState<Loaded | null>(null);
   const [loadError, setLoadError] = useState("");
   const [busyId, setBusyId] = useState<string | null>(null);
   const [snoozes, setSnoozes] = useState(readSnoozes);
   const recs = useRecommendationRow(data?.log);
 
-  /** Bumped when the background TMDB refresh brings new episode data. */
-  const [seriesVersion, setSeriesVersion] = useState(0);
-
   // Loads on mount and quietly reloads whenever the log changes (saves, +1 ep, undo).
-  // Series info comes from the cache here; the refresh below runs in the background.
+  // Series info comes from the cache here; NotificationsProvider refreshes it in the
+  // background and bumps seriesVersion if anything changed.
   useEffect(() => {
     let cancelled = false;
     (async () => {
@@ -107,18 +106,6 @@ export default function Dashboard() {
       cancelled = true;
     };
   }, [logVersion, seriesVersion]);
-
-  // Once per visit: refresh TMDB episode data for the shows being watched (older than
-  // 12 hours) without blocking the page, then reload if anything changed.
-  useEffect(() => {
-    let cancelled = false;
-    refreshFollowedSeries()
-      .then((refreshed) => !cancelled && refreshed.length > 0 && setSeriesVersion((v) => v + 1))
-      .catch((err) => console.warn("Couldn't refresh episode data", err));
-    return () => {
-      cancelled = true;
-    };
-  }, []);
 
   const formats = data?.formats ?? ALL_FORMATS;
   const log = data?.log ?? [];
