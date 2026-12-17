@@ -214,6 +214,8 @@ def test_preferences(off):
         [{"title_id": "movie-1", "created_at": stamp(-10)}],
         [show(seasons=[(2, 5)]), {"title_id": "movie-1", "release_date": str(day(-1)), "release_date_precision": "day"}],
         prefs,
+        where={"movie-1": {"flatrate": [8], "offer_since": {"8": str(day(-1))}}},
+        services={8},
     )
     assert {r["type"] for r in rows} == set(notifications.TYPES) - {off}
 

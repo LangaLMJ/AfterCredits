@@ -2,10 +2,12 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { Bell, X } from "lucide-react";
 import Poster from "./Poster";
+import { useProviders } from "../lib/availability";
 import { errorMessage } from "../lib/db";
 import { useClickOutside, useEscape } from "../lib/hooks";
 import { getNotifications, loadTitles, notificationMessage, timeAgo, type Notification } from "../lib/notifications";
 import { useNotifications } from "../lib/notifications-context";
+import { useProfile } from "../lib/profile-context";
 import { titlePath } from "../lib/titles";
 import { useToast } from "../lib/toast-context";
 import type { Title } from "../mock/titles";
@@ -40,6 +42,9 @@ export default function NotificationBell() {
   const [list, setList] = useState<List | null>(null);
   const [error, setError] = useState("");
   const [loadingMore, setLoadingMore] = useState(false);
+  // Names of streaming services, for "Now on Netflix". Only loaded when one is listed.
+  const country = useProfile().profile?.country ?? "";
+  const { byId: providers } = useProviders(open && list?.items.some((n) => n.providerId) ? country : "");
   const rootRef = useRef<HTMLDivElement>(null);
   const bellRef = useRef<HTMLButtonElement>(null);
   /** Goes up with each fresh load, so a "Load more" from before it is dropped. */
@@ -144,7 +149,7 @@ export default function NotificationBell() {
                       {title ? <Poster title={title} className="poster-thumb" /> : <span className="poster poster-thumb" />}
                       <span className="search-result-info">
                         <span className="search-result-name">{title?.name ?? "A title you follow"}</span>
-                        <span className="notification-message">{notificationMessage(n)}</span>
+                        <span className="notification-message">{notificationMessage(n, n.providerId ? providers.get(n.providerId)?.name : undefined)}</span>
                         <span className="muted small">{timeAgo(n.createdAt, list.loadedAt)}</span>
                       </span>
                       {!n.readAt && (

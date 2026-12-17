@@ -4,7 +4,7 @@ import { formatAirDate } from "./series";
 import { supabase } from "./supabase";
 import type { Title } from "../mock/titles";
 
-export type NotificationType = "new_episode" | "new_season" | "watchlist_release";
+export type NotificationType = "new_episode" | "new_season" | "watchlist_release" | "now_on_service";
 export type NotificationPrefs = Record<NotificationType, boolean>;
 
 export interface Notification {
@@ -16,6 +16,8 @@ export interface Notification {
   episodeNumber: number | null;
   /** How many episodes are new (new_episode). */
   episodeCount: number;
+  /** For now_on_service: the streaming service (TMDB provider id). */
+  providerId: number | null;
   /** YYYY-MM-DD */
   eventDate: string | null;
   createdAt: string;
@@ -29,6 +31,7 @@ interface NotificationRow {
   season_number: number | null;
   episode_number: number | null;
   episode_count: number;
+  provider_id: number | null;
   event_date: string | null;
   created_at: string;
   read_at: string | null;
@@ -40,7 +43,8 @@ export const PAGE_SIZE = 20;
 const KEEP_READ_DAYS = 30;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-const COLUMNS = "id, type, title_id, season_number, episode_number, episode_count, event_date, created_at, read_at";
+const COLUMNS =
+  "id, type, title_id, season_number, episode_number, episode_count, provider_id, event_date, created_at, read_at";
 
 function fromRow(row: NotificationRow): Notification {
   return {
@@ -50,6 +54,7 @@ function fromRow(row: NotificationRow): Notification {
     seasonNumber: row.season_number,
     episodeNumber: row.episode_number,
     episodeCount: row.episode_count,
+    providerId: row.provider_id,
     eventDate: row.event_date,
     createdAt: row.created_at,
     readAt: row.read_at,
@@ -121,8 +126,9 @@ export async function loadTitles(ids: string[]): Promise<Map<string, Title>> {
   return new Map(found.flatMap((title) => (title ? [[title.id, title] as const] : [])));
 }
 
-/** What happened, shown under the title's name: "3 new episodes", "Season 2 starts Fri 25 Dec". */
-export function notificationMessage(n: Notification): string {
+/** What happened, shown under the title's name: "3 new episodes", "Season 2 starts Fri 25 Dec".
+ * `providerName`: the service, for now_on_service. */
+export function notificationMessage(n: Notification, providerName?: string): string {
   switch (n.type) {
     case "new_episode":
       return n.episodeCount > 1 ? `${n.episodeCount} new episodes` : `New episode: S${n.seasonNumber} E${n.episodeNumber}`;
@@ -131,6 +137,8 @@ export function notificationMessage(n: Notification): string {
       return `Season ${n.seasonNumber} starts ${n.eventDate ? formatAirDate(n.eventDate) : "soon"}`;
     case "watchlist_release":
       return `${n.titleId.startsWith("movie-") ? "Released" : "Premiered"} · On your watchlist`;
+    case "now_on_service":
+      return `Now on ${providerName ?? "one of your services"} · On your watchlist`;
   }
 }
 

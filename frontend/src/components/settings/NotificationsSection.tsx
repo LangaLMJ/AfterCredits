@@ -8,6 +8,11 @@ const OPTIONS: { type: NotificationType; label: string; description: string }[] 
   { type: "new_episode", label: "New episodes", description: "When a show you're watching has episodes you haven't seen." },
   { type: "new_season", label: "New seasons", description: "A week before a new season starts, and when it's out." },
   { type: "watchlist_release", label: "Watchlist releases", description: "When something on your watchlist comes out." },
+  {
+    type: "now_on_service",
+    label: "On my services",
+    description: "When something on your watchlist comes to one of your streaming services.",
+  },
 ];
 
 export default function NotificationsSection({ profile }: { profile: Profile }) {

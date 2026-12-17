@@ -12,22 +12,22 @@ interface SearchChipsProps {
   disabled?: boolean;
 }
 
-/** "Showing: Horror ✕ · Movies ✕": how the search was understood. Also says so when it asks
+/** "Results for: Horror ✕ · Movies ✕": how the search was understood. Also says so when it asks
  * for a genre the user chose never to see. */
 export default function SearchChips({ chips, onRemove, onLeave, disabled }: SearchChipsProps) {
   const { profile } = useProfile();
   if (chips.length === 0) return null;
   const hidden = chips.filter(({ key, label }) => key.startsWith("genre:") && profile?.neverShow.includes(label));
   return (
-    <div className="search-chips" role="group" aria-label="Showing">
-      <span className="muted">Showing:</span>
+    <div className="search-chips" role="group" aria-label="Results for">
+      <span className="muted">Results for:</span>
       {chips.map(({ key, label }) => (
         <button
           key={key}
           type="button"
           className="chip search-chip"
-          aria-label={`Remove ${label}`}
-          title={`Search without ${label}`}
+          aria-label={`Remove ${label} to widen the search`}
+          title={`Remove ${label} to widen the search`}
           disabled={disabled}
           // Keeps the cursor in the search box.
           onMouseDown={(e) => e.preventDefault()}

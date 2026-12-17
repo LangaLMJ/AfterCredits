@@ -306,9 +306,13 @@ export async function getRecommendations(
   limit = 12,
   format: TitleKind | null = null,
   signal?: AbortSignal,
+  exclude: string[] = [],
+  availableOnly = false,
 ): Promise<{ engineVersion: string; items: Recommendation[] }> {
   const params = new URLSearchParams({ limit: String(limit) });
   if (format) params.set("format", format);
+  if (exclude.length > 0) params.set("exclude", exclude.join(","));
+  if (availableOnly) params.set("available_only", "true");
   const data = await request<ApiRecommendations>(`/recommendations?${params}`, signal, {
     Authorization: `Bearer ${accessToken}`,
   });
@@ -321,6 +325,42 @@ export async function getRecommendations(
       isExploration: r.is_exploration,
     })),
   };
+}
+
+export interface Provider {
+  /** TMDB's watch provider id. */
+  id: number;
+  name: string;
+  logoUrl: string | null;
+}
+
+/** Streaming, rental and purchase services in a country, in TMDB's order for it. */
+export async function getProviders(region: string, signal?: AbortSignal): Promise<Provider[]> {
+  const rows = await request<{ id: number; name: string; logo_url: string | null }[]>(
+    `/providers?region=${encodeURIComponent(region)}`,
+    signal,
+  );
+  return rows.map((p) => ({ id: p.id, name: p.name, logoUrl: p.logo_url }));
+}
+
+export interface AvailabilityRow {
+  title_id: string;
+  region: string;
+  flatrate: number[];
+  free: number[];
+  ads: number[];
+  rent: number[];
+  buy: number[];
+  tmdb_watch_link: string | null;
+  checked_at: string | null;
+}
+
+/** Where to watch a title in a country; the backend looks it up again when it's over a day old. */
+export async function getAvailability(accessToken: string, titleId: string, region: string, signal?: AbortSignal) {
+  const [media, id] = titleId.split("-");
+  return request<AvailabilityRow>(`/titles/${media}/${id}/availability?region=${encodeURIComponent(region)}`, signal, {
+    Authorization: `Bearer ${accessToken}`,
+  });
 }
 
 export interface Trailer {

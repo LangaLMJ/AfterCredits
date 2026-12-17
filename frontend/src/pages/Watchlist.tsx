@@ -5,6 +5,7 @@ import FormatChips from "../components/FormatChips";
 import LogTitleButton from "../components/LogTitleButton";
 import Navbar from "../components/Navbar";
 import TitleCard from "../components/TitleCard";
+import JustWatchCredit from "../components/JustWatchCredit";
 import TmdbAttribution from "../components/TmdbAttribution";
 import { ALL_FORMATS, errorMessage } from "../lib/db";
 import { bySoonest, isJustReleased, isReleased, upcomingLabel, type Release } from "../lib/releases";
@@ -181,7 +182,10 @@ export default function Watchlist() {
                 <section className="dash-section">
                   <h2 className="section-title">Ready to watch</h2>
                   {ready.length > 0 ? (
-                    <div className="card-grid">{ready.map(renderCard)}</div>
+                    <>
+                      <div className="card-grid">{ready.map(renderCard)}</div>
+                      <JustWatchCredit titleIds={ready.map((item) => item.title.id)} />
+                    </>
                   ) : (
                     <p className="muted">Nothing here is out yet.</p>
                   )}
@@ -189,7 +193,8 @@ export default function Watchlist() {
                 {upcoming.length > 0 && (
                   <section className="dash-section">
                     <h2 className="section-title">Upcoming</h2>
-                    <div className="card-row">{upcoming.map(renderCard)}</div>
+                    <div className="card-grid">{upcoming.map(renderCard)}</div>
+                    <JustWatchCredit titleIds={upcoming.map((item) => item.title.id)} />
                   </section>
                 )}
               </>

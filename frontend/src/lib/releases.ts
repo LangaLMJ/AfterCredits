@@ -74,11 +74,6 @@ export function isJustReleased(release: Release, today: string): boolean {
   return daysBetween(release.date, today) <= JUST_RELEASED_DAYS;
 }
 
-/** Coming out on a known day, at most `days` from now. */
-export function isWithinDays({ date, precision }: Release, today: string, days: number): boolean {
-  return precision === "day" && date !== null && date > today && daysBetween(today, date) <= days;
-}
-
 /** "Out Fri 18 Dec", "Coming 2027" or "Date TBA". */
 export function upcomingLabel({ date, precision }: Release, today: string): string {
   if (!date || precision === "none") return "Date TBA";

@@ -19,7 +19,7 @@ load_dotenv(Path(__file__).resolve().parent.parent / ".env")
 logging.basicConfig(level=logging.INFO, format="%(levelname)s:     %(name)s - %(message)s")
 log = logging.getLogger("app.main")
 
-from . import notifications, recommend, series, smart_search, supabase_rest, timing, tmdb  # noqa: E402  (needs the env loaded first)
+from . import availability, notifications, recommend, series, smart_search, supabase_rest, timing, tmdb  # noqa: E402  (needs the env loaded first)
 
 app = FastAPI(title="AfterCredits API")
 
@@ -142,6 +142,30 @@ class Recommendation(BaseModel):
     score: float
     reasons: list[str]
     is_exploration: bool
+
+
+class Provider(BaseModel):
+    # TMDB's watch provider id (what profiles.services holds).
+    id: int
+    name: str
+    logo_url: str | None
+    # TMDB's order for the region: lower first.
+    display_priority: int
+
+
+class Availability(BaseModel):
+    """Where a title is offered in one region, as provider ids in TMDB's display order."""
+
+    title_id: str
+    region: str
+    flatrate: list[int] = []
+    free: list[int] = []
+    ads: list[int] = []
+    rent: list[int] = []
+    buy: list[int] = []
+    tmdb_watch_link: str | None = None
+    # None = not looked up (TMDB couldn't be reached).
+    checked_at: str | None = None
 
 
 class Recommendations(BaseModel):
@@ -289,6 +313,7 @@ def refresh_followed(body: RefreshRequest | None = None, authorization: str | No
             watchlist = series.watchlist(token, user_id)
             ids = list(dict.fromkeys(r["title_id"] for r in [*watching, *watchlist]))
             refreshed = series.refresh(token, ids, force=body.force)
+            _refresh_availability(token, user_id, watchlist)
             # Checked every time, not only for refreshed titles: a release date can pass
             # (or come within a week) while the cached data is still fresh.
             created = notifications.generate(token, user_id, watching, watchlist, body.today)
@@ -297,13 +322,62 @@ def refresh_followed(body: RefreshRequest | None = None, authorization: str | No
             log.info("refresh-followed timing: %s", t.summary())
 
 
+def _refresh_availability(token: str, user_id: str, watchlist: list[dict]) -> None:
+    """Where to watch, once a day, for the watchlist and what was recommended lately, in the
+    user's country. Never fails the refresh: notifications about episodes still go ahead."""
+    try:
+        profiles = supabase_rest.select(token, "profiles", {"select": "country", "id": f"eq.{user_id}"})
+        country = (profiles[0].get("country") if profiles else None) or ""
+        if not country:
+            return
+        ids = [r["title_id"] for r in watchlist] + availability.recently_recommended(token, user_id)
+        availability.refresh(token, ids, country.upper())
+    except (supabase_rest.Unauthorized, tmdb.TmdbNotConfigured):
+        raise
+    except (supabase_rest.SupabaseError, tmdb.TmdbError) as exc:
+        log.warning("Couldn't refresh where to watch: %s", exc)
+
+
+REGION = r"^[A-Za-z]{2}$"
+
+
+@app.get("/providers", response_model=list[Provider])
+def watch_providers(region: str = Query(..., pattern=REGION)):
+    """Streaming, rental and purchase services in a country (movies and TV), for "My services"."""
+    return availability.providers(region.upper())
+
+
+@app.get("/titles/{media_type}/{tmdb_id}/availability", response_model=Availability)
+def title_availability(
+    media_type: Literal["movie", "tv"],
+    tmdb_id: int,
+    region: str = Query(..., pattern=REGION),
+    authorization: str | None = Header(None),
+):
+    """Where to watch a title in a country. Looked up again when the saved data is over 24 hours old."""
+    token = bearer_token(authorization)
+    supabase_rest.verify_token(token)
+    title_id = f"{media_type}-{tmdb_id}"
+    row = availability.refresh(token, [title_id], region.upper()).get(title_id)
+    return row or {"title_id": title_id, "region": region.upper()}
+
+
+# Four sets of 30 at most.
+MAX_EXCLUDE = 120
+
+
 @app.get("/recommendations", response_model=Recommendations)
 def get_recommendations(
     authorization: str | None = Header(None),
     limit: int = Query(12, ge=1, le=30),
     format: tmdb.TitleType | None = Query(None, description="Only this format (default: a balanced mix)."),
+    exclude: str = Query("", description="Comma-separated title ids to leave out, e.g. picks already shown."),
+    available_only: bool = Query(False, description="Only titles streaming on the user's services (Watch tonight)."),
     debug: bool = False,
 ):
     """The signed-in user's recommendations. Needs their Supabase access token."""
-    result = recommend.recommendations(bearer_token(authorization), limit, format)
+    excluded = split_list(exclude)
+    if len(excluded) > MAX_EXCLUDE:
+        raise HTTPException(status_code=422, detail=f"exclude can list at most {MAX_EXCLUDE} titles")
+    result = recommend.recommendations(bearer_token(authorization), limit, format, excluded, available_only)
     return result if debug else {**result, "debug": None}

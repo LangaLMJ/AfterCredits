@@ -15,7 +15,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from . import engine, supabase_rest, timing, tmdb
+from . import availability, engine, supabase_rest, timing, tmdb
 
 log = logging.getLogger(__name__)
 
@@ -30,6 +30,14 @@ SEEDS_PER_FORMAT = 6
 # Anime has fewer votes on TMDB overall.
 MIN_VOTE_COUNT = {"movie": 150, "series": 150, "anime": 50}
 IMPRESSIONS_TO_READ = 300
+# "Show me different picks": a title refreshed away untouched this many times is left out
+# for a while. Untouched = no click, log, watchlist or trailer (those set an outcome).
+SKIPS_TO_HIDE = 2
+SKIP_HIDE_DAYS = 7
+SKIPS_TO_READ = 500
+# "Watch tonight": where-to-watch is looked up for each format's best candidates, a batch
+# at a time, until there are enough on the user's services (or this many were checked).
+AVAILABILITY_CHECKS_PER_FORMAT = 100
 WORKERS = 8
 TITLE_ID_CHUNK = 80
 
@@ -180,9 +188,9 @@ def _load_user(token: str, user_id: str) -> dict[str, Any]:
     me = f"eq.{user_id}"
     select = timing.bind(supabase_rest.select)
     optional_select = timing.bind(_optional_select)
-    with ThreadPoolExecutor(max_workers=5) as pool:
+    with ThreadPoolExecutor(max_workers=6) as pool:
         futures = {
-            "profile": pool.submit(select, token, "profiles", {"select": "formats,never_show,taste_reset_at", "id": me}),
+            "profile": pool.submit(select, token, "profiles", {"select": "formats,never_show,taste_reset_at,country,services", "id": me}),
             "log": pool.submit(
                 select,
                 token,
@@ -202,6 +210,19 @@ def _load_user(token: str, user_id: str) -> dict[str, Any]:
                     "limit": str(IMPRESSIONS_TO_READ),
                 },
             ),
+            "skips": pool.submit(
+                optional_select,
+                token,
+                "impressions",
+                {
+                    "select": "title_id,skipped_at",
+                    "user_id": me,
+                    "skipped_at": "not.is.null",
+                    "outcome": "is.null",
+                    "order": "skipped_at.desc",
+                    "limit": str(SKIPS_TO_READ),
+                },
+            ),
             "trailers": pool.submit(
                 optional_select,
                 token,
@@ -215,7 +236,31 @@ def _load_user(token: str, user_id: str) -> dict[str, Any]:
     return data
 
 
-def _fingerprint(user: dict[str, Any], limit: int, format_filter: str | None) -> str:
+def skipped_titles(skips: list[dict[str, Any]], now: datetime, reset_at: datetime | None = None) -> set[str]:
+    """Titles refreshed away untouched SKIPS_TO_HIDE times, the last time in the past
+    SKIP_HIDE_DAYS days. Skips from before a taste reset don't count."""
+    times: dict[str, list[datetime]] = {}
+    for row in skips:
+        at = _parse_time(row["skipped_at"])
+        if reset_at is None or at >= reset_at:
+            times.setdefault(row["title_id"], []).append(at)
+    cutoff = now - timedelta(days=SKIP_HIDE_DAYS)
+    return {tid for tid, ats in times.items() if len(ats) >= SKIPS_TO_HIDE and max(ats) > cutoff}
+
+
+def _hidden(user: dict[str, Any], exclude: set[str], now: datetime) -> set[str]:
+    """Titles to leave out of this request: the ones the page already showed, and skipped ones."""
+    reset = user["profile"].get("taste_reset_at")
+    return exclude | skipped_titles(user.get("skips", []), now, _parse_time(reset) if reset else None)
+
+
+def _fingerprint(
+    user: dict[str, Any],
+    limit: int,
+    format_filter: str | None,
+    hidden: set[str] = frozenset(),  # type: ignore[assignment]
+    available_only: bool = False,
+) -> str:
     # Impressions are left out on purpose: every page view adds some, and they only
     # nudge the format mix, so they can wait for the 10-minute expiry.
     profile = user["profile"]
@@ -228,11 +273,23 @@ def _fingerprint(user: dict[str, Any], limit: int, format_filter: str | None) ->
         "taste_reset_at": profile.get("taste_reset_at"),
         "limit": limit,
         "format": format_filter,
+        "hidden": sorted(hidden),
+        "available_only": available_only,
+        "country": profile.get("country"),
+        "services": sorted(profile.get("services") or []),
     }
     return hashlib.sha256(json.dumps(state, sort_keys=True).encode()).hexdigest()
 
 
-def recommendations(token: str, limit: int = 12, format_filter: str | None = None) -> dict[str, Any]:
+def recommendations(
+    token: str,
+    limit: int = 12,
+    format_filter: str | None = None,
+    exclude: set[str] = frozenset(),  # type: ignore[assignment]
+    available_only: bool = False,
+) -> dict[str, Any]:
+    """`exclude`: titles to leave out, e.g. the sets the page has shown before ("Show me different picks").
+    `available_only`: only titles streaming on the user's services in their country (Watch tonight)."""
     with timing.track() as t:
         outcome = "failed"
         try:
@@ -241,15 +298,16 @@ def recommendations(token: str, limit: int = 12, format_filter: str | None = Non
             with t.step("load user"):
                 user = _load_user(token, user_id)
 
-            fingerprint = _fingerprint(user, limit, format_filter)
-            cache_key = f"{user_id}|{format_filter}"
+            hidden = _hidden(user, exclude, datetime.now(timezone.utc))
+            fingerprint = _fingerprint(user, limit, format_filter, hidden, available_only)
+            cache_key = f"{user_id}|{format_filter}|{'available' if available_only else 'all'}"
             with _cache_lock:
                 cached = _cache.get(cache_key)
             if cached and cached[0] > time.monotonic() and cached[1] == fingerprint:
                 outcome = "cached"
                 return cached[2]
 
-            result = _compute(token, user, limit, format_filter)
+            result = _compute(token, user, limit, format_filter, hidden, available_only)
             with _cache_lock:
                 _cache[cache_key] = (time.monotonic() + CACHE_TTL_SECONDS, fingerprint, result)
             outcome = f"computed, {len(user['log'])} log rows"
@@ -258,9 +316,38 @@ def recommendations(token: str, limit: int = 12, format_filter: str | None = Non
             log.info("recommendations timing (%s, %s): %s", format_filter or "all", outcome, t.summary())
 
 
-def _compute(token: str, user: dict[str, Any], limit: int, format_filter: str | None) -> dict[str, Any]:
+def _streamable(
+    token: str, candidates: list[engine.Candidate], region: str, services: set[int]
+) -> list[engine.Candidate]:
+    """The candidates streaming on one of these services, in the same order. Only filters:
+    availability never changes a score."""
+    kept: list[engine.Candidate] = []
+    checked = candidates[:AVAILABILITY_CHECKS_PER_FORMAT]
+    for i in range(0, len(checked), COARSE_KEEP_PER_FORMAT):
+        batch = checked[i : i + COARSE_KEEP_PER_FORMAT]
+        with timing.step("availability"):
+            # Saved before answering: the page reads it straight away for the badges.
+            rows = availability.refresh(token, [c.title.title_id for c in batch], region)
+        kept += [c for c in batch if availability.available_on(rows.get(c.title.title_id), services)]
+        if len(kept) >= COARSE_KEEP_PER_FORMAT:
+            break
+    return kept
+
+
+def _compute(
+    token: str,
+    user: dict[str, Any],
+    limit: int,
+    format_filter: str | None,
+    hidden: set[str] = frozenset(),  # type: ignore[assignment]
+    available_only: bool = False,
+) -> dict[str, Any]:
     empty = {"engine_version": engine.ENGINE_VERSION, "items": [], "debug": {}}
     profile_row = user["profile"]
+    services = set(profile_row.get("services") or [])
+    region = (profile_row.get("country") or "").upper()
+    if available_only and not (services and region):
+        return empty  # nothing can be "on your services" yet
     reset_at = _parse_time(profile_row["taste_reset_at"]) if profile_row.get("taste_reset_at") else None
     entries = [_entry(r) for r in user["log"]]
     # Only what's been logged since the last taste reset teaches us anything. With nothing
@@ -322,9 +409,12 @@ def _compute(token: str, user: dict[str, Any], limit: int, format_filter: str | 
     for f in chosen:
         eligible = [
             c for c in pools[f].values()
-            if not engine.is_excluded(c.title, profile, watchlist, set(chosen), never_show)
+            if c.title.title_id not in hidden
+            and not engine.is_excluded(c.title, profile, watchlist, set(chosen), never_show)
         ]
         eligible.sort(key=lambda c: (-engine.score(c.title, profile)[0], c.title.title_id))
+        if available_only:
+            eligible = _streamable(token, eligible, region, services)
         shortlist.extend(eligible[:COARSE_KEEP_PER_FORMAT])
     with timing.step("shortlist features"):
         full_rows = load_features(token, [c.title.title_id for c in shortlist])

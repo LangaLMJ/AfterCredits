@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { Check, Pencil, Plus } from "lucide-react";
+import AvailabilityBadge from "./AvailabilityBadge";
 import Poster from "./Poster";
 import TitleStatusBadge from "./TitleStatusBadge";
 import TrailerButton from "./TrailerButton";
@@ -96,6 +97,7 @@ export default function TitleCard({
           {[KIND_LABEL[title.kind], title.year, title.genres.slice(0, 2).join(", ")].filter(Boolean).join(" · ")}
         </p>
         {showState && <TitleStatusBadge titleId={title.id} />}
+        <AvailabilityBadge titleId={title.id} />
         {children}
       </div>
     </article>

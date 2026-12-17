@@ -400,10 +400,22 @@ a {
 }
 
 /* Title cards */
+/* 4 columns, 3 on tablets, 2 on phones (For you, search results, watchlist, log) */
 .card-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 20px;
+}
+@media (max-width: 1023px) {
+  .card-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+@media (max-width: 639px) {
+  .card-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+  }
 }
 .title-card {
   display: flex;
@@ -1084,7 +1096,7 @@ a {
   padding: 0;
 }
 
-/* "Showing: Horror ✕ · Movies ✕" */
+/* "Results for: Horror ✕ · Movies ✕" */
 .search-chips {
   display: flex;
   flex-wrap: wrap;
@@ -1120,6 +1132,61 @@ a {
   max-height: calc(100dvh - 90px);
   overflow-y: auto;
   overscroll-behavior: contain;
+}
+/* Empty search box: examples and recent searches */
+.search-suggestions {
+  padding: 4px 6px 8px;
+}
+.search-examples {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 4px 8px 8px;
+}
+.search-example.search-result-active {
+  border-color: var(--accent-2);
+  color: var(--text-h);
+}
+.search-recent-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-right: 8px;
+}
+.search-recent-head .link-button {
+  font-size: 0.85rem;
+}
+.search-recent {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px;
+  border-radius: 8px;
+  color: var(--text-h);
+  cursor: pointer;
+}
+.search-recent-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.search-recent-remove {
+  display: inline-grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text);
+  cursor: pointer;
+}
+.search-recent-remove:hover {
+  background: var(--border);
+  color: var(--text-h);
 }
 .search-group-label {
   margin: 0;
@@ -1777,7 +1844,40 @@ a {
   gap: 20px;
 }
 
+/* One line of cards that scrolls sideways (Continue watching, Coming up) */
+.scroll-row-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+.scroll-row-header .section-title {
+  margin-bottom: 0;
+}
+.scroll-row-arrows {
+  display: flex;
+  gap: 8px;
+}
+.scroll-row-arrows [aria-disabled="true"] {
+  opacity: 0.35;
+  cursor: default;
+}
+.scroll-row {
+  display: flex;
+  overflow-x: auto;
+  scroll-snap-type: x mandatory;
+  scrollbar-width: none;
+}
+.scroll-row > * {
+  flex: 0 0 208px; /* five fill the page at full width, like the other rows */
+  scroll-snap-align: start;
+}
+
 @media (max-width: 760px) {
+  .scroll-row-arrows {
+    display: none; /* swipe */
+  }
   /* Links move to their own scrollable row under the logo, search icon and avatar. */
   .navbar-inner {
     flex-wrap: wrap;
@@ -2210,6 +2310,27 @@ a {
   opacity: 0.35;
   pointer-events: none;
 }
+/* A new set from "Show me different picks" */
+.rec-set-enter {
+  animation: rec-set-in 0.4s ease;
+}
+@keyframes rec-set-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+.rec-more {
+  display: flex;
+  justify-content: center;
+  margin-top: 24px;
+}
+.rec-more p {
+  margin: 0;
+}
+#for-you-formats {
+  scroll-margin: 120px;
+}
 .rec-card {
   position: relative;
   display: flex;
@@ -2344,6 +2465,9 @@ a {
   }
   .rec-row {
     transition: none;
+  }
+  .rec-set-enter {
+    animation: none;
   }
 }
 @media (max-width: 760px) {
@@ -2926,4 +3050,203 @@ a {
     padding-inline: 24px;
     scrollbar-width: none;
   }
+}
+
+/* ---------- Where to watch ---------- */
+.provider-badge {
+  display: inline-flex;
+  align-self: flex-start;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  padding: 2px 9px 2px 3px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  color: var(--text-h);
+  font-size: 0.75rem;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.provider-badge img {
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+  border-radius: 5px;
+}
+.provider-badge-mine {
+  border-color: rgba(52, 211, 153, 0.45);
+  background: rgba(52, 211, 153, 0.12);
+  color: #a7f3d0;
+}
+.justwatch-credit {
+  margin: 10px 0 0;
+  color: var(--text);
+  font-size: 0.75rem;
+  opacity: 0.8;
+}
+.title-badges {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.title-badges:empty {
+  display: none;
+}
+.offer-groups {
+  display: grid;
+  gap: 14px;
+  margin: 0;
+}
+.offer-group {
+  display: grid;
+  grid-template-columns: 90px 1fr;
+  align-items: start;
+  gap: 12px;
+}
+.offer-group dt {
+  padding-top: 6px;
+  color: var(--text);
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+.offer-group dd {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0;
+}
+.offer {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 12px 4px 4px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  color: var(--text-h);
+  font-size: 0.85rem;
+}
+.offer img {
+  width: 26px;
+  height: 26px;
+  border-radius: 6px;
+}
+.offer-mine {
+  border-color: rgba(52, 211, 153, 0.5);
+  background: rgba(52, 211, 153, 0.1);
+}
+.where-to-watch-footer {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  margin: 14px 0 0;
+}
+.where-to-watch-footer a {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+@media (max-width: 639px) {
+  .offer-group {
+    grid-template-columns: 1fr;
+    gap: 6px;
+  }
+  .offer-group dt {
+    padding-top: 0;
+  }
+}
+
+/* My services (Settings) */
+.services-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 8px;
+}
+.service {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 48px;
+  padding: 6px 28px 6px 6px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 0.85rem;
+  text-align: left;
+  cursor: pointer;
+}
+.service:hover {
+  color: var(--text-h);
+  border-color: #3a3e50;
+}
+.service:focus-visible {
+  outline: 2px solid var(--accent-2);
+  outline-offset: 2px;
+}
+.service img,
+.service-logo-fallback {
+  width: 34px;
+  height: 34px;
+  flex-shrink: 0;
+  border-radius: 8px;
+}
+.service-logo-fallback {
+  display: grid;
+  place-items: center;
+  background: var(--border);
+  color: var(--text-h);
+  font-weight: 700;
+}
+.service-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+.service-on {
+  border-color: rgba(52, 211, 153, 0.6);
+  background: rgba(52, 211, 153, 0.1);
+  color: var(--text-h);
+}
+.service-check {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  color: #34d399;
+}
+.services-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.services-footer:empty {
+  display: none;
+}
+.services-filter {
+  margin: 0;
+}
+
+/* Watch tonight, before any services are chosen */
+.watch-tonight-empty {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px 14px;
+  padding: 16px 20px;
+  border: 1px dashed var(--border);
+  border-radius: var(--radius);
+}
+.watch-tonight-empty p {
+  flex: 1;
+  min-width: 200px;
+  margin: 0;
+  color: var(--text-h);
 }

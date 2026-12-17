@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { isAbortError } from "./api";
 import { errorMessage } from "./db";
@@ -10,6 +10,7 @@ import {
   deleteFeedback,
   fetchRecommendations,
   logImpressions,
+  markImpressionsSkipped,
   saveFeedback,
   setImpressionOutcome,
   type Feedback,
@@ -22,6 +23,9 @@ import { useWatchlist } from "./watchlist-context";
 import type { TitleKind } from "../mock/titles";
 
 const RECOMMENDATION_COUNT = 12;
+/** "Show me different picks" works this many times per browser session. */
+export const MAX_REFRESHES = 3;
+const REFRESH_KEY = "aftercredits.forYouRefreshes";
 /** How long "✓ Added" shows before the card leaves. */
 const CONFIRM_MS = 400;
 /** Matches the .rec-card.is-leaving transition in index.css. */
@@ -59,6 +63,31 @@ interface Removed {
   /** The titles that were in front of it. */
   before: string[];
   timer?: number;
+}
+
+/** This browser session's "Show me different picks". */
+interface RefreshSession {
+  count: number;
+  /** Titles from the sets moved past, per format ("all" = the mix). The next fetch leaves them out. */
+  shown: Record<string, string[]>;
+}
+
+function readRefreshSession(): RefreshSession {
+  try {
+    const stored = JSON.parse(sessionStorage.getItem(REFRESH_KEY) ?? "null") as RefreshSession | null;
+    if (stored && typeof stored.count === "number" && stored.shown && typeof stored.shown === "object") return stored;
+  } catch {
+    // Unreadable: start again.
+  }
+  return { count: 0, shown: {} };
+}
+
+function writeRefreshSession(session: RefreshSession): void {
+  try {
+    sessionStorage.setItem(REFRESH_KEY, JSON.stringify(session));
+  } catch {
+    // Storage full or blocked: the limit only lasts until the page reloads.
+  }
 }
 
 function prefersReducedMotion(): boolean {
@@ -130,6 +159,11 @@ export function useRecommendationRow(log: WatchEntry[] | undefined) {
   const [exits, setExits] = useState<Map<string, CardExit>>(new Map());
   /** The trailer opens inside its card, so that card has to stay until it's closed. */
   const [trailerId, setTrailerId] = useState<string | null>(null);
+  const [refreshSession, setRefreshSession] = useState(readRefreshSession);
+  /** Goes up with each "Show me different picks", so the new set can fade in. */
+  const [setNumber, setSetNumber] = useState(0);
+  const [changingSet, setChangingSet] = useState(false);
+  const changeSetController = useRef<AbortController | null>(null);
 
   const removed = useRef(new Map<string, Removed>());
   /** Log entry id → title id, for cards that left because they were logged. */
@@ -138,10 +172,13 @@ export function useRecommendationRow(log: WatchEntry[] | undefined) {
   const fillOnly = useRef(false);
   const itemsRef = useRef<Recommendation[]>([]);
   const formatRef = useRef(format);
+  const shownBefore = useMemo(() => refreshSession.shown[format ?? "all"] ?? [], [refreshSession, format]);
+  const shownBeforeRef = useRef(shownBefore);
   useLayoutEffect(() => {
     itemsRef.current = row?.items ?? [];
     formatRef.current = format;
-  }, [row, format]);
+    shownBeforeRef.current = shownBefore;
+  }, [row, format, shownBefore]);
 
   // ---------- Impressions ----------
 
@@ -234,7 +271,8 @@ export function useRecommendationRow(log: WatchEntry[] | undefined) {
     const fill = fillOnly.current || seenVersion.current !== savedVersion;
     fillOnly.current = false;
     seenVersion.current = savedVersion;
-    fetchRecommendations(RECOMMENDATION_COUNT, format, controller.signal)
+    // Sets already moved past stay away, also after a reload in the same session.
+    fetchRecommendations(RECOMMENDATION_COUNT, format, controller.signal, shownBeforeRef.current)
       .then(({ engineVersion, items }) => {
         if (controller.signal.aborted) return;
         if (fill) capture();
@@ -268,6 +306,8 @@ export function useRecommendationRow(log: WatchEntry[] | undefined) {
 
   function changeFormat(value: TitleKind | null) {
     if (value === format) return;
+    changeSetController.current?.abort();
+    setChangingSet(false);
     setRow(null);
     setError("");
     setFormat(value);
@@ -346,8 +386,58 @@ export function useRecommendationRow(log: WatchEntry[] | undefined) {
 
   useEffect(() => {
     const entries = removed.current;
-    return () => entries.forEach((entry) => window.clearTimeout(entry.timer));
+    const controller = changeSetController;
+    return () => {
+      entries.forEach((entry) => window.clearTimeout(entry.timer));
+      controller.current?.abort();
+    };
   }, []);
+
+  // ---------- Show me different picks ----------
+
+  /** The next 12: everything shown so far is left out. Titles in the set they move past
+   * that weren't touched count as skipped. */
+  async function showDifferentPicks() {
+    if (!row || changingSet || refreshSession.count >= MAX_REFRESHES) return;
+    const key = format ?? "all";
+    const current = row.items.map((rec) => rec.title.id);
+    const exclude = [...new Set([...shownBefore, ...current])];
+    const controller = new AbortController();
+    changeSetController.current = controller;
+    setChangingSet(true);
+    try {
+      const { engineVersion, items } = await fetchRecommendations(RECOMMENDATION_COUNT, format, controller.signal, exclude);
+      if (controller.signal.aborted) return;
+      if (items.length === 0) {
+        showToast({ message: "No other picks right now. Try another format." });
+        return;
+      }
+      const skipped = current.flatMap((id) => {
+        const imp = impressions.current.get(id);
+        return imp && imp.id > 0 && !imp.outcome ? [imp.id] : [];
+      });
+      markImpressionsSkipped(skipped).catch((err) => console.warn("Couldn't save skips:", errorMessage(err)));
+      const next = { count: refreshSession.count + 1, shown: { ...refreshSession.shown, [key]: exclude } };
+      writeRefreshSession(next);
+      setRefreshSession(next);
+      setRow({ engineVersion, items: fillRow([], items, removed.current), pool: items });
+      setSetNumber((n) => n + 1);
+      // Clicked at the bottom of the grid: back up to the start of the new set.
+      requestAnimationFrame(() => {
+        const section = rowRef.current?.closest("section");
+        if (section && section.getBoundingClientRect().top < 0) {
+          section.scrollIntoView({ block: "start", behavior: prefersReducedMotion() ? "auto" : "smooth" });
+        }
+      });
+    } catch (err) {
+      if (!isAbortError(err)) showToast({ message: `Couldn't load new picks: ${errorMessage(err)}` });
+    } finally {
+      if (changeSetController.current === controller) {
+        changeSetController.current = null;
+        setChangingSet(false);
+      }
+    }
+  }
 
   // Watchlist: follows the saved ids, so it works wherever the title was added (card,
   // trailer, log panel, search), and an Undo or a failed save brings the card back.
@@ -469,6 +559,10 @@ export function useRecommendationRow(log: WatchEntry[] | undefined) {
     format,
     refreshing,
     changeFormat,
+    setNumber,
+    changingSet,
+    refreshesLeft: Math.max(0, MAX_REFRESHES - refreshSession.count),
+    showDifferentPicks: () => void showDifferentPicks(),
     retry,
     giveFeedback,
     recordOutcome,

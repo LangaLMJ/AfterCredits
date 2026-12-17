@@ -4,6 +4,7 @@ import LogTitleButton from "../components/LogTitleButton";
 import Navbar from "../components/Navbar";
 import SearchChips from "../components/SearchChips";
 import SearchFilterBar from "../components/SearchFilterBar";
+import JustWatchCredit from "../components/JustWatchCredit";
 import SearchHeader from "../components/SearchHeader";
 import TitleCard from "../components/TitleCard";
 import TmdbAttribution from "../components/TmdbAttribution";
@@ -12,6 +13,7 @@ import { isAbortError, smartSearch, type SmartResults } from "../lib/api";
 import { ALL_FORMATS, errorMessage } from "../lib/db";
 import { useProfile } from "../lib/profile-context";
 import { readSearch } from "../lib/search";
+import { NO_RESULTS_HINT, searchExamples } from "../lib/search-suggestions";
 import { filterTitles, readFilters, readSort, sortTitles, writeFilters, type SearchFilters, type Sort } from "../lib/search-filters";
 import type { TitleKind } from "../mock/titles";
 
@@ -78,7 +80,13 @@ export default function SearchResults() {
           <h1 className="dash-title">{search && "q" in search ? <>Results for “{search.q}”</> : "Search"}</h1>
         )}
         {!search ? (
-          <p className="muted">Try “scary movies”, “80s action comedies” or “movies with Brad Pitt” in the search bar above.</p>
+          <p className="muted">
+            Search titles, actors, studios or themes in the search bar above. Try{" "}
+            {searchExamples(profile?.formats ?? ALL_FORMATS)
+              .map((text) => `“${text}”`)
+              .join(", ")}
+            .
+          </p>
         ) : !current ? (
           <p className="muted page-status">Searching…</p>
         ) : current.error ? (
@@ -87,7 +95,10 @@ export default function SearchResults() {
           <>
             {"q" in search && <SearchChips chips={interpretation} onRemove={removeChip} />}
             {titles.length === 0 ? (
-              <p className="muted page-status">No matches for what you watch. Try a different search.</p>
+              <p className="muted page-status">
+                No results for “{"q" in search ? search.q : (entity?.name ?? "this search")}”.
+                {"q" in search && <> {NO_RESULTS_HINT}</>}
+              </p>
             ) : (
               <>
                 <SearchFilterBar
@@ -111,6 +122,7 @@ export default function SearchResults() {
                     ))}
                   </div>
                 )}
+                <JustWatchCredit titleIds={shown.map((t) => t.id)} />
               </>
             )}
           </>

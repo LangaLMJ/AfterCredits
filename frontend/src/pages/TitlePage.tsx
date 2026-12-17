@@ -2,6 +2,8 @@ import { Fragment, useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { Search } from "lucide-react";
 import Avatar from "../components/Avatar";
+import AvailabilityBadge from "../components/AvailabilityBadge";
+import JustWatchCredit from "../components/JustWatchCredit";
 import LogTitleButton from "../components/LogTitleButton";
 import Navbar from "../components/Navbar";
 import Poster from "../components/Poster";
@@ -10,6 +12,7 @@ import TitleStatusBadge from "../components/TitleStatusBadge";
 import TmdbAttribution from "../components/TmdbAttribution";
 import TrailerButton from "../components/TrailerButton";
 import WatchlistButton from "../components/WatchlistButton";
+import WhereToWatch from "../components/WhereToWatch";
 import { ApiError, getTitleDetails, isAbortError, type EntityKind, type Named, type TitleDetails } from "../lib/api";
 import { AVATAR_COLORS } from "../lib/avatar";
 import { errorMessage } from "../lib/db";
@@ -122,7 +125,10 @@ function Details({ details }: { details: TitleDetails }) {
                 <span className="release-badge">{upcomingLabel(release, today)}</span>
               )}
             </div>
-            <TitleStatusBadge titleId={title.id} />
+            <div className="title-badges">
+              <TitleStatusBadge titleId={title.id} />
+              <AvailabilityBadge titleId={title.id} />
+            </div>
             <div className="title-actions">
               <LogTitleButton title={title} />
               <WatchlistButton titleId={title.id} />
@@ -159,6 +165,8 @@ function Details({ details }: { details: TitleDetails }) {
             </p>
           )}
         </section>
+
+        <WhereToWatch titleId={title.id} />
 
         {cast.length > 0 && (
           <section className="dash-section">
@@ -211,6 +219,7 @@ function Details({ details }: { details: TitleDetails }) {
                 </TitleCard>
               ))}
             </div>
+            <JustWatchCredit titleIds={similar.map((t) => t.id)} />
           </section>
         )}
       </div>

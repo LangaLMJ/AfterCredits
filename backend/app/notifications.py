@@ -5,6 +5,9 @@ needs and saves the result with the signed-in user's own token (RLS applies).
 
 A season has two events. They share the type new_season and are told apart by
 episode_number: None = "starts {date}", PREMIERE (1) = "is out".
+
+now_on_service: a watchlist title has just come to one of the user's streaming services
+(provider_id says which).
 """
 
 from __future__ import annotations
@@ -14,11 +17,11 @@ from collections.abc import Callable
 from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
-from . import series, supabase_rest, tmdb
+from . import availability, series, supabase_rest, tmdb
 
 log = logging.getLogger(__name__)
 
-TYPES = ("new_episode", "new_season", "watchlist_release")
+TYPES = ("new_episode", "new_season", "watchlist_release", "now_on_service")
 SEASON_NOTICE = timedelta(days=7)
 # Older events are skipped. The app deletes read notifications after 30 days; without this
 # limit, the same event would then be notified again.
@@ -28,7 +31,7 @@ TITLE_COLUMNS = (
     "title_id,seasons,last_aired_season,last_aired_episode,last_aired_date,"
     "next_episode_season,next_episode_number,next_episode_date,release_date,release_date_precision,release_dates"
 )
-CONFLICT_COLUMNS = "user_id,type,title_id,season_number,episode_number"
+CONFLICT_COLUMNS = "user_id,type,title_id,season_number,episode_number,provider_id"
 
 Row = dict[str, Any]
 Episode = tuple[int, int]
@@ -59,9 +62,16 @@ def _happened(event: date | None, today: date) -> bool:
 
 
 def _row(
-    type_: str, title_id: str, event: date, season: int | None = None, episode: int | None = None, count: int = 1
+    type_: str,
+    title_id: str,
+    event: date,
+    season: int | None = None,
+    episode: int | None = None,
+    count: int = 1,
+    provider: int | None = None,
 ) -> Row:
     return {
+        "provider_id": provider,
         "type": type_,
         "title_id": title_id,
         "season_number": season,
@@ -158,10 +168,13 @@ def build(
     season_episodes: SeasonEpisodes,
     country: str | None = None,
     local_today: date | None = None,
+    where: dict[str, Row] | None = None,
+    services: set[int] | None = None,
 ) -> list[Row]:
     """The notifications to add. May include some the user already has: the database's
     unique constraint drops those. `today` is the UTC day; `local_today` is the user's own,
-    which decides when a watchlist title is out (as on the Watchlist page)."""
+    which decides when a watchlist title is out (as on the Watchlist page). `where` is
+    title_availability rows in the user's country; `services` their streaming services."""
     on = {t: (prefs or {}).get(t, True) for t in TYPES}
     rows: list[Row] = []
     for entry in watching:
@@ -181,6 +194,15 @@ def build(
             release = series.release_day(titles.get(item["title_id"], {}), country)
             if release and _happened(release, local_today or today) and release > _day(item["created_at"]):
                 rows.append(_row("watchlist_release", item["title_id"], release))
+    if on["now_on_service"] and where and services:
+        for item in watchlist:
+            row = where.get(item["title_id"])
+            first_seen = (row or {}).get("offer_since") or {}
+            for provider in availability.available_on(row, services):
+                arrived = _date(first_seen.get(str(provider)))
+                # Only once it's on their watchlist, and only if we saw it arrive.
+                if arrived and _happened(arrived, today) and arrived >= _day(item["created_at"]):
+                    rows.append(_row("now_on_service", item["title_id"], arrived, provider=provider))
     return rows
 
 
@@ -204,15 +226,19 @@ def generate(
     me = f"eq.{user_id}"
     if local_today and abs(local_today - now.date()) > timedelta(days=1):
         local_today = None  # no timezone is that far off: the device's clock is wrong
-    profiles = supabase_rest.select(token, "profiles", {"select": "notification_prefs,country", "id": me})
+    profiles = supabase_rest.select(token, "profiles", {"select": "notification_prefs,country,services", "id": me})
     profile = profiles[0] if profiles else {}
+    services = set(profile.get("services") or [])
+    country = profile.get("country")
+    watchlist_ids = [r["title_id"] for r in watchlist]
+    where = availability.read(token, watchlist_ids, country) if services and country and watchlist_ids else {}
     # Events are at most MAX_EVENT_AGE old (or a week ahead), so older rows can't matter.
     since = (now - MAX_EVENT_AGE - SEASON_NOTICE - timedelta(days=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
     existing = supabase_rest.select(
         token,
         "notifications",
         {
-            "select": "type,title_id,season_number,episode_number,event_date,created_at",
+            "select": "type,title_id,season_number,episode_number,provider_id,event_date,created_at",
             "user_id": me,
             "created_at": f"gte.{since}",
             "order": "created_at.desc",
@@ -227,8 +253,10 @@ def generate(
         existing,
         now.date(),
         _season_episodes,
-        profile.get("country"),
+        country,
         local_today,
+        where,
+        services,
     )
     return supabase_rest.insert_new(
         token, "notifications", [{"user_id": user_id, **r} for r in rows], on_conflict=CONFLICT_COLUMNS

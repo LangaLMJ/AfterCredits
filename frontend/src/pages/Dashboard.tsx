@@ -1,13 +1,16 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type MouseEvent } from "react";
 import { Link } from "react-router-dom";
-import { Check, CheckCheck, Plus, RotateCcw, Sparkles } from "lucide-react";
+import { Check, CheckCheck, Plus, RotateCcw, Shuffle, Sparkles } from "lucide-react";
 import ComingUpRow from "../components/ComingUpRow";
 import FormatChips from "../components/FormatChips";
+import JustWatchCredit from "../components/JustWatchCredit";
 import Navbar from "../components/Navbar";
 import RecommendationCard, { RecommendationSkeleton } from "../components/RecommendationCard";
+import ScrollRow from "../components/ScrollRow";
 import StartFreshCard from "../components/StartFreshCard";
 import TitleCard from "../components/TitleCard";
 import TmdbAttribution from "../components/TmdbAttribution";
+import WatchTonight from "../components/WatchTonight";
 import { ALL_FORMATS, MIN_PICKS, errorMessage, getProfile } from "../lib/db";
 import { countLoggedSince, deleteLogEntry, getWatchLog, insertLogEntry, type WatchEntry } from "../lib/log";
 import { useLogPanel } from "../lib/log-panel-context";
@@ -208,6 +211,14 @@ export default function Dashboard() {
     if (finished) openLogPanel(item.title, { initialChoice: "finished" });
   }
 
+  /** "Try a format": to the format chips, with the selected one focused. */
+  function focusFormats(e: MouseEvent<HTMLAnchorElement>) {
+    e.preventDefault();
+    const chips = document.getElementById("for-you-formats");
+    chips?.scrollIntoView({ block: "center", behavior: "smooth" });
+    chips?.querySelector<HTMLElement>("[aria-pressed=true]")?.focus({ preventScroll: true });
+  }
+
   function snooze(titleId: string) {
     const next = { ...snoozes, [titleId]: Date.now() + SNOOZE_DAYS * DAY_MS };
     localStorage.setItem(SNOOZE_KEY, JSON.stringify(next));
@@ -244,12 +255,14 @@ export default function Dashboard() {
                 <Sparkles size={20} className="section-icon" /> For you
               </h2>
               {formats.length > 1 && (
-                <FormatChips
-                  formats={formats}
-                  value={recs.format}
-                  onChange={recs.changeFormat}
-                  label="Show recommendations for"
-                />
+                <div id="for-you-formats">
+                  <FormatChips
+                    formats={formats}
+                    value={recs.format}
+                    onChange={recs.changeFormat}
+                    label="Show recommendations for"
+                  />
+                </div>
               )}
               {recs.error && !recs.items ? (
                 <div className="rec-error" role="alert">
@@ -259,8 +272,8 @@ export default function Dashboard() {
                   </button>
                 </div>
               ) : !recs.items ? (
-                <div className="card-row" aria-busy="true" aria-label="Loading recommendations">
-                  {Array.from({ length: 6 }, (_, i) => (
+                <div className="card-grid" aria-busy="true" aria-label="Loading recommendations">
+                  {Array.from({ length: 12 }, (_, i) => (
                     <RecommendationSkeleton key={i} />
                   ))}
                 </div>
@@ -270,27 +283,62 @@ export default function Dashboard() {
                   {!data?.startFresh && <Link to="/onboarding" className="link">Pick some now</Link>}
                 </p>
               ) : (
-                <div ref={recs.rowRef} className={`card-row rec-row${recs.refreshing ? " is-refreshing" : ""}`}>
-                  {recs.items.map((rec) => (
-                    <RecommendationCard
-                      key={rec.title.id}
-                      rec={rec}
-                      exit={recs.exits.get(rec.title.id)}
-                      disabled={recs.refreshing}
-                      onFeedback={(r, feedback) => void recs.giveFeedback(r.title.id, feedback)}
-                      onAlreadySeen={(r) => openLogPanel(r.title, { initialChoice: "finished" })}
-                      onInteract={(r) => recs.recordOutcome(r.title.id, "clicked")}
-                      onTrailer={(r) => {
-                        recs.openTrailer(r.title.id);
-                        recs.recordOutcome(r.title.id, "trailer");
-                      }}
-                      onTrailerClose={(r) => recs.closeTrailer(r.title.id)}
-                      onWatchlistAdd={(r) => recs.showAddedToast(r.title.id)}
-                    />
-                  ))}
-                </div>
+                <>
+                  <div
+                    key={recs.setNumber}
+                    ref={recs.rowRef}
+                    className={`card-grid rec-row${recs.setNumber > 0 ? " rec-set-enter" : ""}${
+                      recs.refreshing || recs.changingSet ? " is-refreshing" : ""
+                    }`}
+                    aria-busy={recs.changingSet}
+                  >
+                    {recs.items.map((rec) => (
+                      <RecommendationCard
+                        key={rec.title.id}
+                        rec={rec}
+                        exit={recs.exits.get(rec.title.id)}
+                        disabled={recs.refreshing}
+                        onFeedback={(r, feedback) => void recs.giveFeedback(r.title.id, feedback)}
+                        onAlreadySeen={(r) => openLogPanel(r.title, { initialChoice: "finished" })}
+                        onInteract={(r) => recs.recordOutcome(r.title.id, "clicked")}
+                        onTrailer={(r) => {
+                          recs.openTrailer(r.title.id);
+                          recs.recordOutcome(r.title.id, "trailer");
+                        }}
+                        onTrailerClose={(r) => recs.closeTrailer(r.title.id)}
+                        onWatchlistAdd={(r) => recs.showAddedToast(r.title.id)}
+                      />
+                    ))}
+                  </div>
+                  <JustWatchCredit titleIds={recs.items.map((r) => r.title.id)} />
+                  <div className="rec-more">
+                    {recs.refreshesLeft > 0 ? (
+                      <button
+                        type="button"
+                        className="btn btn-ghost"
+                        disabled={recs.changingSet || recs.refreshing}
+                        onClick={recs.showDifferentPicks}
+                      >
+                        <Shuffle size={16} /> {recs.changingSet ? "Finding new picks…" : "Show me different picks"}
+                      </button>
+                    ) : (
+                      <p className="muted">
+                        Not feeling it?{" "}
+                        {formats.length > 1 ? (
+                          <a href="#for-you-formats" className="link" onClick={focusFormats}>
+                            Try a format or a mood
+                          </a>
+                        ) : (
+                          "Try a format or a mood."
+                        )}
+                      </p>
+                    )}
+                  </div>
+                </>
               )}
             </section>
+
+            <WatchTonight />
 
             {finishPrompts.length > 0 && (
               <section className="dash-section still-watching" aria-label="Finished?">
@@ -350,77 +398,77 @@ export default function Dashboard() {
             )}
 
             {watching.length > 0 && (
-              <section className="dash-section">
-                <h2 className="section-title">Continue watching</h2>
-                <div className="card-row">
-                  {watching.map((item) => {
-                    const { title, entry } = item;
-                    const series = isSeriesTitle(title);
-                    const info = data?.series.get(title.id);
-                    const current = exactEpisode(entry);
-                    const next = current ? nextEpisode(current, info) : null;
-                    const fresh = item.fresh;
-                    const upToDate = series && caughtUp(item);
-                    const upcoming = upToDate ? nextAirLabel(info) : null;
-                    return (
-                      <TitleCard
-                        key={title.id}
-                        title={title}
-                        loggable={false}
-                        showState={false}
-                        badge={
-                          fresh ? (
-                            <span className="new-episode-badge">{fresh === "season" ? "New season" : "New episode"}</span>
-                          ) : undefined
-                        }
-                      >
-                        {series && (
-                          <div className="progress">
-                            <span className="progress-label">
-                              {progressLabel(entry, info)}
-                              {upcoming && <span className="progress-next"> · {upcoming}</span>}
-                            </span>
-                            <div className="progress-bar" aria-hidden="true">
-                              <div className="progress-fill" style={{ width: `${progressFraction(entry, info) * 100}%` }} />
-                            </div>
+              <ScrollRow
+                title="Continue watching"
+                footer={<JustWatchCredit titleIds={watching.map((w) => w.title.id)} />}
+              >
+                {watching.map((item) => {
+                  const { title, entry } = item;
+                  const series = isSeriesTitle(title);
+                  const info = data?.series.get(title.id);
+                  const current = exactEpisode(entry);
+                  const next = current ? nextEpisode(current, info) : null;
+                  const fresh = item.fresh;
+                  const upToDate = series && caughtUp(item);
+                  const upcoming = upToDate ? nextAirLabel(info) : null;
+                  return (
+                    <TitleCard
+                      key={title.id}
+                      title={title}
+                      loggable={false}
+                      showState={false}
+                      badge={
+                        fresh ? (
+                          <span className="new-episode-badge">{fresh === "season" ? "New season" : "New episode"}</span>
+                        ) : undefined
+                      }
+                    >
+                      {series && (
+                        <div className="progress">
+                          <span className="progress-label">
+                            {progressLabel(entry, info)}
+                            {upcoming && <span className="progress-next"> · {upcoming}</span>}
+                          </span>
+                          <div className="progress-bar" aria-hidden="true">
+                            <div className="progress-fill" style={{ width: `${progressFraction(entry, info) * 100}%` }} />
                           </div>
+                        </div>
+                      )}
+                      <div className="button-row">
+                        {series && (
+                          <button
+                            type="button"
+                            className="btn btn-primary btn-sm"
+                            disabled={busyId === title.id || (current != null && next == null)}
+                            onClick={() => plusOneEpisode(item)}
+                            title={current && !next ? "You're on the latest episode" : undefined}
+                          >
+                            <Plus size={15} /> {current ? "1 ep" : "Set episode"}
+                          </button>
                         )}
-                        <div className="button-row">
-                          {series && (
-                            <button
-                              type="button"
-                              className="btn btn-primary btn-sm"
-                              disabled={busyId === title.id || (current != null && next == null)}
-                              onClick={() => plusOneEpisode(item)}
-                              title={current && !next ? "You're on the latest episode" : undefined}
-                            >
-                              <Plus size={15} /> {current ? "1 ep" : "Set episode"}
-                            </button>
-                          )}
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-sm"
+                          onClick={() => openLogPanel(title, { initialChoice: "finished" })}
+                        >
+                          <Check size={15} /> Finished
+                        </button>
+                        {series && !upToDate && (
                           <button
                             type="button"
                             className="btn btn-ghost btn-sm"
-                            onClick={() => openLogPanel(title, { initialChoice: "finished" })}
+                            disabled={busyId === title.id}
+                            onClick={() => markCaughtUp(item)}
+                            title="I've seen everything that's aired"
                           >
-                            <Check size={15} /> Finished
+                            <CheckCheck size={15} /> Caught up
                           </button>
-                          {series && !upToDate && (
-                            <button
-                              type="button"
-                              className="btn btn-ghost btn-sm"
-                              disabled={busyId === title.id}
-                              onClick={() => markCaughtUp(item)}
-                              title="I've seen everything that's aired"
-                            >
-                              <CheckCheck size={15} /> Caught up
-                            </button>
-                          )}
-                        </div>
-                      </TitleCard>
-                    );
-                  })}
-                </div>
-              </section>
+                        )}
+                      </div>
+                    </TitleCard>
+                  );
+                })}
+              </ScrollRow>
             )}
 
             <ComingUpRow formats={formats} />

@@ -2,6 +2,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { Heart, Meh, Pencil, ThumbsDown, ThumbsUp } from "lucide-react";
 import Navbar from "../components/Navbar";
 import TitleCard from "../components/TitleCard";
+import JustWatchCredit from "../components/JustWatchCredit";
 import TmdbAttribution from "../components/TmdbAttribution";
 import { errorMessage } from "../lib/db";
 import { getWatchLog, type WatchEntry } from "../lib/log";
@@ -192,6 +193,7 @@ export default function MyLog() {
                 })}
               </div>
             )}
+            {visible.length > 0 && <JustWatchCredit titleIds={visible.map((item) => item.title.id)} />}
           </>
         )}
       </main>
